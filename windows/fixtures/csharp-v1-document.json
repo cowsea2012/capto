@@ -1,0 +1,92 @@
+{
+  "id": "11111111-2222-3333-4444-555555555555",
+  "name": "\u5408\u6210\u4E92\u901A",
+  "sourceWidth": 1200,
+  "sourceHeight": 800,
+  "objects": [
+    {
+      "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+      "tool": "text",
+      "points": [
+        {
+          "x": 40,
+          "y": 50
+        },
+        {
+          "x": 240,
+          "y": 130
+        }
+      ],
+      "style": {
+        "color": {
+          "r": 1,
+          "g": 0.16,
+          "b": 0.43,
+          "a": 1
+        },
+        "width": 6,
+        "fontSize": 32,
+        "filled": false
+      },
+      "text": "\u6587\u5B57\u6846\n\u7B2C\u4E8C\u884C",
+      "stamp": "\u2713"
+    },
+    {
+      "id": "12345678-1234-1234-1234-1234567890ab",
+      "tool": "stamp",
+      "points": [
+        {
+          "x": 15,
+          "y": 15
+        }
+      ],
+      "style": {
+        "color": {
+          "r": 1,
+          "g": 0.16,
+          "b": 0.43,
+          "a": 1
+        },
+        "width": 6,
+        "fontSize": 32,
+        "filled": false
+      },
+      "text": "\u820A\u5716\u7AE0",
+      "stamp": "\u2713"
+    }
+  ],
+  "crop": {
+    "x": 100,
+    "y": 70,
+    "width": 600,
+    "height": 400,
+    "corners": [
+      {
+        "x": 100,
+        "y": 70
+      },
+      {
+        "x": 700,
+        "y": 70
+      },
+      {
+        "x": 700,
+        "y": 470
+      },
+      {
+        "x": 100,
+        "y": 470
+      }
+    ]
+  },
+  "quarterTurns": 1,
+  "outputWidth": 400,
+  "outputHeight": 600,
+  "jpegQuality": 0.9,
+  "jpegBackground": {
+    "r": 1,
+    "g": 1,
+    "b": 1,
+    "a": 1
+  }
+}

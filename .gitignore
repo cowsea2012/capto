@@ -1,0 +1,68 @@
+# macOS / local IDE state
+.DS_Store
+.AppleDouble
+.LSOverride
+.idea/
+.vscode/
+
+# Swift / Xcode generated state
+.build/
+.swiftpm/
+DerivedData/
+build/
+xcuserdata/
+*.xcuserstate
+*.xcresult
+coverage/
+
+# Rust / GPUI build outputs
+/prototype/gpui/target/
+/prototype/gpui/native/windows/bin/
+/prototype/gpui/native/windows/obj/
+
+# Local credentials, private keys, and signing material
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+*.key
+*.pem
+!windows/config/release-public-key.pem
+*.p12
+*.p8
+*.pfx
+*.jks
+*.keystore
+*.cer
+*.crt
+*.csr
+*.mobileprovision
+*.provisionprofile
+*.secrets
+secrets.json
+secrets.yaml
+secrets.yml
+credentials.json
+wrangler.local.jsonc
+wrangler.local.toml
+
+# Local-only notes, handoff records, captures, diagnostics and user projects
+/codex/
+/.codex/
+/.claude/
+/tmp/
+*.capto
+
+# Windows/.NET build products and portable user data
+/windows/**/bin/
+/windows/**/obj/
+/windows/artifacts/
+/windows/**/Data/
+/windows/.vs/
+*.user
+
+# Cloudflare deployment tooling
+node_modules/
+.wrangler/
+__pycache__/
