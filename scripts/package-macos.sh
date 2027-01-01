@@ -42,7 +42,7 @@ ET.SubElement(item,f'{{{ns}}}version').text=build
 ET.SubElement(item,f'{{{ns}}}shortVersionString').text=version
 ET.SubElement(item,f'{{{ns}}}minimumSystemVersion').text='14.0'
 ET.SubElement(item,f'{{{ns}}}hardwareRequirements').text='arm64'
-ET.SubElement(item,'description').text='Compact two-column tools, adjustable controls, English and Traditional Chinese, separate recording and export folders, and About Capto. Apple Development 簽署，尚未公證。'
+ET.SubElement(item,'description').text='A dedicated Settings page for appearance, shortcuts, capture and export folders, and About Capto. 新增獨立設定頁，集中管理外觀、快捷鍵、擷取與匯出及版本資訊。 Apple Development 簽署，尚未公證。'
 ET.SubElement(item,'enclosure',{'url':f'{download_base}/{archive.name}','length':str(archive.stat().st_size),'type':'application/octet-stream',f'{{{ns}}}edSignature':signature})
 ET.indent(rss);ET.ElementTree(rss).write(out/'appcast.xml',encoding='utf-8',xml_declaration=True)
 metadata={'version':version,'build':build,'sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'bytes':archive.stat().st_size,'signature':signature,'publicKey':info['SUPublicEDKey']}

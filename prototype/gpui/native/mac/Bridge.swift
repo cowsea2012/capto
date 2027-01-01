@@ -191,7 +191,7 @@ private struct Command: Decodable {
         let app = bar.items.first?.submenu ?? submenu(name)
         #if CAPTO_INSTALLED
         add(app, MacText.choose("About Capto","關於 Capto"), "about")
-        add(app, MacText.appSettings, "appSettings", ",")
+        add(app, MacText.appSettings, "settings", ",")
         add(app, MacText.checkUpdates, "updates")
         let divider = NSMenuItem.separator()
         installedItems.append(divider)
@@ -238,7 +238,7 @@ private struct Command: Decodable {
         add(capture, MacText.regionEditor, "regionEditor")
         add(capture, MacText.displayEditor, "displayEditor", "2", [.command, .control])
         add(capture, MacText.windowEditor, "windowEditor", "3", [.command, .control])
-        add(capture, MacText.captureSettings, "settings")
+        add(capture, MacText.captureSettings, "captureSettings")
         let view = submenu(MacText.viewMenu)
         add(view, MacText.zoomIn, "plus", "+")
         add(view, MacText.zoomOut, "minus", "-")
@@ -348,14 +348,13 @@ private struct Command: Decodable {
         else if !working && !finalizing {
             add(MacText.copyRegion,"region")
             add(MacText.regionEditor,"regionEditor")
-            add(MacText.captureSettings,"settings")
             add(MacText.copyDisplay,"display")
             add(MacText.copyWindow,"window")
             add(MacText.record,"record")
         }
         m.addItem(.separator())
         #if CAPTO_INSTALLED
-        add(MacText.appSettings, "appSettings")
+        add(MacText.appSettings, "settings")
         add(pending == nil ? MacText.checkUpdates : MacText.resumeUpdate, "updates")
         #endif
         add(String(format:MacText.quitApp,name),"quit")
@@ -363,8 +362,8 @@ private struct Command: Decodable {
     }
     @objc func invoke(_ sender:NSMenuItem) {
         #if CAPTO_INSTALLED
-        if let action = sender.representedObject as? String, ["appSettings","toolSettings"].contains(action) {
-            openSettings(action == "appSettings" ? .general : .tools)
+        if (sender.representedObject as? String) == "toolSettings" {
+            openSettings(.tools)
             return
         }
         if (sender.representedObject as? String) == "updates" {
@@ -377,7 +376,7 @@ private struct Command: Decodable {
         if action == "close" { NSApp.keyWindow?.performClose(nil); return }
         if sender.menu !== item?.menu && action != "quit" && editor?.isKeyWindow != true { return }
         if action.hasPrefix("tool:") { text("tool",String(action.dropFirst(5))); return }
-        if action == "settings" { show() }
+        if ["settings","captureSettings","about"].contains(action) { show() }
         text("request",action)
     }
     func show() {
@@ -420,6 +419,11 @@ private struct Command: Decodable {
     func run(_ cmd: Command) async {
         switch cmd.action {
         #if CAPTO_INSTALLED
+        case "macOptions": openSettings(.general)
+        case "toolOptions": openSettings(.tools)
+        case "updates":
+            if pending != nil { send("prepareUpdate") }
+            else { updater.updater.checkForUpdates() }
         case "installUpdate":
             guard !working, !recording, !finalizing, let resume = pending else {
                 send("updateAborted")

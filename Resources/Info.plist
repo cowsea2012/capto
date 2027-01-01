@@ -7,8 +7,8 @@
 <key>CFBundleDisplayName</key><string>Capto</string>
 <key>CFBundleIconFile</key><string>AppIcon.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1.20</string>
-<key>CFBundleVersion</key><string>20</string>
+<key>CFBundleShortVersionString</key><string>0.1.21</string>
+<key>CFBundleVersion</key><string>21</string>
 <key>SUFeedURL</key><string>https://github.com/cowsea2012/capto/releases/latest/download/appcast.xml</string>
 <key>SUPublicEDKey</key><string>bRB2RxZPpKQP8fyKjmmbQaFx/4ifN60IsnCt1wXW92Y=</string>
 <key>SURequireSignedFeed</key><true/>

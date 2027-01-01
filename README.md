@@ -19,11 +19,11 @@ The Mac build uses an Apple Development certificate and has not been notarized. 
 
 ## Get started
 
-- **Customize the editor.** Choose S, M or L in the two-column sidebar. English is the default. Click **繁中** to switch to Traditional Chinese and **EN** to switch back.
+- **Customize the editor.** Open **Settings → General** to choose English or Traditional Chinese, change the button size, show shortcut hints or reduce motion. Changes are saved automatically. Use **Done** or Esc to return to your canvas.
 - **Capture and edit.** Select Region, Screen or Window. Use A for arrows, T for text and V to select. Crop, resize, rotate or pixelate an area. Copy the image, drag a PNG or export PNG or JPEG. Use Save as to keep an editable `.capto` project.
 - **Record.** Click Record and drag to select an area on one display. System audio starts off. On Windows, click Stop on the floating bar outside the recording area. If there is no room, Capto shows the stop shortcut before recording starts.
-- **Choose folders.** Open Settings to set Video folder and Export folder separately. Reset returns either one to Downloads. About Capto shows the installed version, platform and update source.
-- **Use shortcuts.** On Windows, set a global capture shortcut such as Ctrl+Shift+J in Settings. Ctrl+C copies PNG and bitmap data and can also retain selected annotations.
+- **Choose folders.** In **Settings → Capture & export**, choose separate folders for recordings and image exports. Reset returns either folder to Downloads. **Settings → About Capto** shows the installed version and platform and lets you check for updates.
+- **Use shortcuts.** On Windows, set a global capture shortcut such as Ctrl+Shift+J in **Settings → Shortcuts**. Ctrl+C copies PNG and bitmap data and can also retain selected annotations.
 
 ## Build and documentation
 

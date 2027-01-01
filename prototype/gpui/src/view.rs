@@ -25,8 +25,8 @@ impl Layout {
         let row = button + 8.;
         let header = if stack { 42. + step * 2. } else { row + 2. };
         let swatch = 22. + step * 2.;
-        // Reserve room for the size switch, divider and all 16 color swatches.
-        let available = height - header - 3. * row - button - 3. * swatch - 90.;
+        // Reserve room for the divider, label and all 16 color swatches.
+        let available = height - header - 3. * row - 3. * swatch - 84.;
         let preferred = if hints { 37. + 3. * step } else { button + 4. };
         let tile = preferred.min((available / 6.).floor().max(32.));
         Self {
@@ -178,25 +178,17 @@ impl Lab {
             prefs.hint(cmd)
         };
         let active = match cmd {
-            Native(N::Buttons(n)) => prefs.button_size.min(2) == n,
-            Native(N::ShortcutHints) => !prefs.hide_shortcuts,
-            Native(N::Shadow) => !self.session.prefs.no_shadow,
             Native(N::Audio) => self.session.audio,
-            #[cfg(windows)]
-            Native(N::BindTool) => self.session.binding_tool.is_some(),
-            Native(N::Bind(i)) => self.session.binding == Some(i),
-            Native(N::Settings) => self.session.settings,
             Pick(t) => self.tool == t,
             Color(c) => c == ink,
             History => self.hint.is_some(),
             Export(jpeg) => jpeg == self.export_jpeg,
-            Motion => cx.reduce_motion(),
             Fill => self.brush.filled,
             Lock => self.lock,
             _ => false,
         };
         let disabled = match cmd {
-            Native(N::Language | N::Buttons(_) | N::About) => self.session.running(),
+            Native(N::Settings) => self.session.running(),
             Native(N::Stop) => !self.session.state.can_stop(),
             Native(_) => !self.session.ready || self.session.running(),
             _ if self.session.running() => true,
@@ -238,12 +230,11 @@ impl Lab {
             } else {
                 TEXT
             }))
-            .when(matches!(cmd, Pick(_) | Native(N::Language)), |d| {
+            .when(matches!(cmd, Pick(_)), |d| {
                 d.w(px((self.layout.rail - 20.) / 2.))
                     .px(px(2.))
                     .h(px(self.layout.tile))
             })
-            .when(matches!(cmd, Native(N::Buttons(_))), |d| d.px_0().flex_1())
             .when(matches!(cmd, Color(_)), |d| {
                 d.min_w_0()
                     .size(px(self.layout.swatch))
@@ -323,25 +314,11 @@ impl Lab {
             .flex_none()
             .gap(px(4.))
             .w_full()
-            .children(tools.map(|(label, t)| self.button(label, Pick(t), cx)))
-            .child(
-                self.button(tr!("view.language"), Native(N::Language), cx)
-                    .text_color(rgb(BLUE)),
-            );
+            .children(tools.map(|(label, t)| {
+                self.button(label, Pick(t), cx)
+                    .when(t == Crop, |d| d.w_full())
+            }));
         let palette = || div().flex().flex_wrap().flex_none().w_full().gap(px(3.));
-        let sizes = div()
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .w_full()
-            .flex_none()
-            .child(quiet(tr!("view.buttons")))
-            .children(
-                [tr!("view.small"), tr!("view.medium"), tr!("view.large")]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(n, label)| self.button(label, Native(N::Buttons(n as u8)), cx)),
-            );
         let animate = !cx.reduce_motion();
         div()
             .id("rail")
@@ -352,7 +329,6 @@ impl Lab {
             .p(px(8.))
             .gap(px(6.))
             .bg(rgb(PANEL))
-            .child(sizes)
             .child(grid.with_animation(
                 (
                     "tool-grid",
@@ -425,7 +401,10 @@ impl Lab {
         let button = |title, act| self.button(title, Native(act), cx);
         let row = self.layout.bar(self.layout.row).bg(rgb(0x1c2026));
         if !self.session.ready {
-            return row.child(quiet(tr!("view.offline")));
+            return row
+                .child(quiet(tr!("view.offline")))
+                .child(spacer())
+                .child(button(tr!("view.settings"), N::Settings));
         }
         if self.session.running() {
             let label = match self.session.state {
@@ -460,42 +439,6 @@ impl Lab {
                 })
                 .child(spacer());
         }
-        if self.session.settings {
-            let prefs = &self.session.prefs;
-            let key = |i| {
-                prefs
-                    .global_label(i)
-                    .unwrap_or_else(|| tr!("view.unassigned").to_string())
-            };
-            #[cfg(windows)]
-            let row = row.child(button(tr!("view.bind_tool"), N::BindTool));
-            return row
-                .child(button(
-                    if cfg!(windows) {
-                        tr!("view.global_capture")
-                    } else {
-                        tr!("view.capture_key")
-                    },
-                    N::Bind(0),
-                ))
-                .child(quiet(key(0)))
-                .child(button(tr!("view.stop_key"), N::Bind(1)))
-                .child(quiet(key(1)))
-                .when(cfg!(target_os = "macos"), |r| {
-                    r.child(button(tr!("view.shadows"), N::Shadow))
-                })
-                .child(spacer())
-                .child(button(
-                    if prefs.hide_shortcuts {
-                        tr!("view.hints_off")
-                    } else {
-                        tr!("view.hints_on")
-                    },
-                    N::ShortcutHints,
-                ))
-                .child(button(tr!("view.about"), N::About))
-                .child(button(tr!("view.done_settings"), N::Settings));
-        }
         row.when(!self.layout.tight, |r| {
             r.child(quiet(tr!("view.capture_edit")))
         })
@@ -527,39 +470,6 @@ impl Lab {
         let b = |s, c| self.button(s, c, cx);
         let d = &self.page.doc;
         let row = self.layout.bar(self.layout.row).bg(rgb(0x191d22));
-        if self.session.settings {
-            let folder = |label, choose, reset, path: &Option<PathBuf>| {
-                let current = path
-                    .as_ref()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| tr!("view.downloads").into());
-                div()
-                    .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(b(label, Native(choose)))
-                    .child(quiet(current).truncate().flex_1().min_w_0())
-                    .when(path.is_some(), |r| {
-                        r.child(b(tr!("view.reset"), Native(reset)))
-                    })
-            };
-            return row
-                .child(folder(
-                    tr!("view.folder"),
-                    N::Folder,
-                    N::ResetFolder,
-                    &self.session.prefs.folder,
-                ))
-                .child(divider())
-                .child(folder(
-                    tr!("view.export_folder"),
-                    N::ExportFolder,
-                    N::ResetExport,
-                    &self.session.prefs.export_folder,
-                ));
-        }
         if let Some(input) = &self.size_input {
             return row
                 .child(quiet(if self.crop.is_some() {
@@ -744,6 +654,9 @@ impl Lab {
 }
 impl Render for Lab {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(section) = self.session.settings {
+            return self.settings_page(section, cx);
+        }
         self.refresh(w);
         let d = &self.page.doc;
         let (pw, ph) = (d.output_width, d.output_height);
@@ -1001,10 +914,7 @@ impl Render for Lab {
                     .child(top(tr!("view.copy_image"), Copy)),
             )
             .child(self.capture_bar(cx).with_animation(
-                (
-                    "capture-bar",
-                    self.session.settings as usize + 2 * self.session.running() as usize,
-                ),
+                ("capture-bar", self.session.running() as usize),
                 Animation::new(Duration::from_millis(130)),
                 |d, t| d.opacity(0.65 + t * 0.35),
             ))
@@ -1051,7 +961,6 @@ impl Render for Lab {
                     .child(b(tr!("view.fit"), Fit))
                     .child(b(tr!("view.actual"), Actual))
                     .child(divider())
-                    .child(b(tr!("view.reduce_motion"), Motion))
                     .when(
                         !self.session.running() && self.edit.is_none() && self.size_input.is_none(),
                         |row| row.child(self.drag_handle(cx)),
@@ -1089,16 +998,9 @@ mod layout_tests {
         for hints in [true, false] {
             for n in 0..=2 {
                 let ui = Layout::new(960., 600., n, hints);
-                // Rail padding, five gaps, six tile rows, picker, divider, label and three color rows.
-                let rail_height = 16.
-                    + 5. * 6.
-                    + 6. * ui.tile
-                    + 5. * 4.
-                    + ui.button
-                    + 1.
-                    + 15.
-                    + 3. * ui.swatch
-                    + 3.;
+                // Rail padding, four gaps, six tile rows, divider, label and three color rows.
+                let rail_height =
+                    16. + 4. * 6. + 6. * ui.tile + 5. * 4. + 1. + 15. + 3. * ui.swatch + 3.;
                 assert!(rail_height <= 600. - ui.top() - ui.row);
                 assert!(ui.rail - 16. >= 6. * ui.swatch + 5. * 3.);
                 assert!(ui.button >= 24.);

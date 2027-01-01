@@ -200,7 +200,11 @@ sealed class Host
         menu.Items.Add(login);
         menu.Items.Add(T("Check or resume update…","檢查或繼續更新…"),null,async (_,_)=>await Check(true));
 #endif
-        Add(T("About Capto","關於 Capto"),"about");
+        void OpenPage(string page) { visibility.Reopen(); Emit("request",page); }
+        if (!active) {
+            menu.Items.Add(T("Settings","設定"),null,(_,_)=>OpenPage("settings"));
+            menu.Items.Add(T("About Capto","關於 Capto"),null,(_,_)=>OpenPage("about"));
+        }
         Add(T("Quit ","結束 ") + Name, "quit");
         tray.Text = active ? Name + T(" · Recording"," · 錄影中") : Name;
         tray.Icon = appIcon;
@@ -273,6 +277,7 @@ sealed class Host
         try {
             switch (cmd.action) {
 #if CAPTO_INSTALLED
+                case "updates": await Check(true); return;
                 case "installUpdate":
                     try {
                         if (!busy && movie == null && updates != null &&

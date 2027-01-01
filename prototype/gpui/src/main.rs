@@ -20,6 +20,7 @@ mod native;
 mod page;
 mod recovery;
 mod session;
+mod settings;
 mod shortcuts;
 mod store;
 #[cfg(test)]
@@ -58,7 +59,6 @@ enum Cmd {
     Actual,
     Cancel,
     Commit,
-    Motion,
     New,
     Open,
     Save,
@@ -131,6 +131,9 @@ impl Lab {
     fn new(cx: &mut Context<Self>) -> Self {
         let prefs = session::Preferences::load();
         set_chinese(prefs.chinese);
+        if let Some(reduce) = prefs.reduce_motion {
+            cx.set_reduce_motion(reduce);
+        }
         let root = store::root().ok();
         let restored = root.as_ref().and_then(|r| {
             store::work_list(r)
@@ -633,7 +636,7 @@ impl Lab {
             self.capture_action(action, w, cx);
             return;
         }
-        if self.session.running() {
+        if self.session.running() || self.session.settings.is_some() {
             return;
         }
         self.session.binding = None;
@@ -906,15 +909,6 @@ impl Lab {
                     ))
                 }
             }
-            Motion => {
-                let reduce = !cx.reduce_motion();
-                cx.set_reduce_motion(reduce);
-                self.note(if reduce {
-                    tr!("main.reduced_motion")
-                } else {
-                    tr!("main.motion_enabled")
-                })
-            }
             Fit => {
                 self.zoom = None;
                 self.scroll.set_offset(Default::default());
@@ -948,6 +942,16 @@ impl Lab {
         if primary && key == "q" {
             if self.close(w, cx) {
                 cx.quit()
+            }
+            return;
+        }
+        if self.session.settings.is_some() {
+            cx.stop_propagation();
+            match key {
+                "escape" => self.capture_action(session::NativeAction::Editor, w, cx),
+                "tab" if m.shift => w.focus_prev(cx),
+                "tab" => w.focus_next(cx),
+                _ => {}
             }
             return;
         }
@@ -1280,6 +1284,7 @@ fn main() {
                                     }
                                     if s.busy
                                         || s.session.running()
+                                        || s.session.settings.is_some()
                                         || s.drag.is_some()
                                         || s.edit.is_some()
                                         || !s.history.is_empty()
@@ -1306,6 +1311,10 @@ fn main() {
                     let view = cx.weak_entity();
                     w.on_window_should_close(cx, move |w, cx| {
                         view.update(cx, |s, cx| {
+                            if s.session.settings.is_some() {
+                                s.capture_action(session::NativeAction::Editor, w, cx);
+                                return false;
+                            }
                             if !s.close(w, cx) {
                                 return false;
                             }

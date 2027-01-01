@@ -7,20 +7,30 @@ use std::time::Instant;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum NativeAction {
     Buttons(u8),
-    Language,
+    Language(bool),
+    ReduceMotion,
+    Section(settings::Section),
+    Editor,
+    Website,
+    Repository,
+    CheckUpdate,
+    #[cfg(target_os = "macos")]
+    MacOptions,
+    #[cfg(target_os = "macos")]
+    ToolOptions,
     Shot(&'static str, bool),
     Record,
     Stop,
     Audio,
+    #[cfg(target_os = "macos")]
     Shadow,
     Folder,
     ResetFolder,
     ExportFolder,
     ResetExport,
-    About,
     Bind(usize),
     #[cfg(windows)]
-    BindTool,
+    BindTool(Tool),
     Settings,
     ShortcutHints,
     Privacy,
@@ -68,6 +78,8 @@ pub struct Preferences {
     pub chinese: bool,
     #[serde(default)]
     pub button_size: u8,
+    #[serde(default)]
+    pub reduce_motion: Option<bool>,
     pub keys: [String; 2],
     pub folder: Option<PathBuf>,
     #[serde(default)]
@@ -156,7 +168,8 @@ pub struct Session {
     pub state: State,
     pub prefs: Preferences,
     pub audio: bool,
-    pub settings: bool,
+    pub settings: Option<settings::Section>,
+    pub settings_serial: usize,
     pub binding: Option<usize>,
     #[cfg(windows)]
     pub binding_tool: Option<Tool>,
@@ -383,57 +396,76 @@ impl Lab {
             }
             return;
         }
-        if action == About {
-            if self.busy || self.session.running() {
-                return;
-            }
-            let platform = if cfg!(windows) {
-                "Windows · x64"
-            } else {
-                "macOS · Apple Silicon"
-            };
-            let detail = format!(
-                "{} {}\n{}    {}\n{}    GitHub Releases\n\n{}\ncapto.kenlao.net",
-                tr!("view.version"),
-                self.session.version,
-                tr!("view.platform"),
-                platform,
-                tr!("view.updates"),
-                tr!("view.local_processing")
-            );
-            let answer = w.prompt(
-                PromptLevel::Info,
-                tr!("view.about"),
-                Some(&detail),
-                &[tr!("view.close"), tr!("view.site"), "GitHub"],
-                cx,
-            );
-            cx.spawn(async move |_, cx| {
-                if let Ok(index) = answer.await {
-                    let url = match index {
-                        1 => "https://capto.kenlao.net/",
-                        2 => "https://github.com/cowsea2012/capto",
-                        _ => return,
-                    };
-                    cx.update(|cx| cx.open_url(url));
-                }
-            })
-            .detach();
+        if self.busy || self.drag.is_some() || !self.history.is_empty() {
             return;
         }
-        if matches!(action, Language | Buttons(_)) {
-            if self.session.running() || self.busy || self.drag.is_some() {
+        if self.session.running() && action != Stop {
+            self.note(tr!("session.finish_capture"));
+            return;
+        }
+        match action {
+            Settings | Section(_) => {
+                let page = if let Section(section) = action {
+                    section
+                } else {
+                    settings::Section::General
+                };
+                if self.session.settings.is_none() {
+                    if !self.finish(true, w, cx) {
+                        return;
+                    }
+                    self.space = false;
+                    #[cfg(target_os = "macos")]
+                    if let Some(bridge) = &self.session.bridge {
+                        // Remove the native drawing cursor while the canvas is offscreen.
+                        unsafe {
+                            (bridge.2)(0., 0., 0., 0., 0);
+                        }
+                    }
+                    #[cfg(windows)]
+                    crate::win_cursor::update(Default::default(), w.scale_factor(), None);
+                }
+                self.session.settings = Some(page);
+                self.session.settings_serial = self.serial;
+                self.focus.focus(w, cx);
                 return;
             }
-            if let Buttons(size) = action {
-                self.session.prefs.button_size = size.min(2);
-                self.note(tr!("view.buttons_changed"));
-            } else {
-                self.session.prefs.chinese = !self.session.prefs.chinese;
-                set_chinese(self.session.prefs.chinese);
+            Editor => {
+                self.session.settings = None;
+                self.focus.focus(w, cx);
+                return;
+            }
+            Website => {
+                cx.open_url("https://capto.kenlao.net/");
+                return;
+            }
+            Repository => {
+                cx.open_url("https://github.com/cowsea2012/capto");
+                return;
+            }
+            Language(zh) => {
+                self.session.prefs.chinese = zh;
+                set_chinese(zh);
                 self.session.send("language");
                 self.note(tr!("view.language_changed"));
             }
+            Buttons(size) => {
+                self.session.prefs.button_size = size.min(2);
+                self.note(tr!("view.buttons_changed"));
+            }
+            ReduceMotion => {
+                let reduce = !cx.reduce_motion();
+                self.session.prefs.reduce_motion = Some(reduce);
+                cx.set_reduce_motion(reduce);
+                self.note(if reduce {
+                    tr!("main.reduced_motion")
+                } else {
+                    tr!("main.motion_enabled")
+                });
+            }
+            _ => {}
+        }
+        if matches!(action, Language(_) | Buttons(_) | ReduceMotion) {
             self.persist_settings();
             return;
         }
@@ -443,13 +475,6 @@ impl Lab {
         }
         if action == Privacy {
             self.session.send("privacy");
-            return;
-        }
-        if self.busy || self.drag.is_some() || !self.history.is_empty() {
-            return;
-        }
-        if self.session.running() && action != Stop {
-            self.note(tr!("session.finish_capture"));
             return;
         }
         match action {
@@ -464,18 +489,26 @@ impl Lab {
                 });
                 self.persist_settings();
             }
-            Settings => self.session.settings = !self.session.settings,
+            CheckUpdate => {
+                self.session.send("updates");
+            }
+            #[cfg(target_os = "macos")]
+            MacOptions => {
+                self.session.send("macOptions");
+            }
+            #[cfg(target_os = "macos")]
+            ToolOptions => {
+                self.session.send("toolOptions");
+            }
             #[cfg(windows)]
-            BindTool => {
-                if self.finish(true, w, cx) {
-                    self.size_input = None;
-                    self.session.binding_tool = Some(self.tool);
-                    self.note(tr!("session.bind_help"));
-                }
+            BindTool(tool) => {
+                self.focus.focus(w, cx);
+                self.session.binding_tool = Some(tool);
+                self.note(tr!("session.bind_help"));
             }
             Bind(index) => {
-                if self.session.pending.is_none() && self.finish(true, w, cx) {
-                    self.size_input = None;
+                if self.session.pending.is_none() {
+                    self.focus.focus(w, cx);
                     self.session.binding = Some(index);
                     self.note(if cfg!(windows) {
                         tr!("session.global_help")
@@ -492,6 +525,7 @@ impl Lab {
                     tr!("session.muted")
                 })
             }
+            #[cfg(target_os = "macos")]
             Shadow => {
                 self.session.prefs.no_shadow = !self.session.prefs.no_shadow;
                 self.note(tr!("session.shadow_changed"));
@@ -579,7 +613,7 @@ impl Lab {
                     _ => ("stop", tr!("session.finalizing")),
                 };
                 if self.session.send(name) {
-                    self.session.settings = false;
+                    self.session.settings = None;
                     self.session.state = next;
                     self.note(status)
                 } else {
@@ -748,7 +782,8 @@ impl Lab {
                 }
             }
             "request" => match value().as_ref() {
-                "about" => self.capture_action(About, w, cx),
+                "about" => self.capture_action(Section(settings::Section::About), w, cx),
+                "captureSettings" => self.capture_action(Section(settings::Section::Files), w, cx),
                 "export" => self.run(Cmd::ExportCurrent, w, cx),
                 "copyResult" => self.run(Cmd::Copy, w, cx),
                 "pasteBase" => self.run(Cmd::PasteImage, w, cx),
@@ -959,13 +994,16 @@ mod tests {
                 .unwrap();
         assert!(!prefs.chinese && prefs.button_size == 0);
         prefs.chinese = true;
+        assert_eq!(prefs.reduce_motion, None);
         prefs.button_size = 2;
+        prefs.reduce_motion = Some(true);
         let loaded: Preferences =
             serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
         assert!(
             loaded.chinese && loaded.button_size == 2 && loaded.hide_shortcuts && loaded.no_shadow
         );
         assert_eq!(loaded.keys, ["A", "B"]);
+        assert_eq!(loaded.reduce_motion, Some(true));
     }
     #[test]
     fn recording_and_image_destinations_are_independent() {

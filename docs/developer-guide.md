@@ -1,5 +1,11 @@
 # Capto 開發說明
 
+## 0.1.21 獨立設定頁
+
+`prototype/gpui/src/settings.rs` 定義四個分頁。Session.settings 以 Option 保存目前分頁，None 為編輯器。主視窗沿用同一個 Lab，開啟前結束有效的文字編輯並停用畫布游標，設定期間隔離編輯快捷鍵，保留文件、選取和復原歷史。Esc 優先取消按鍵錄製，否則返回畫布。設定頁可用 Tab、Shift+Tab 移動焦點。
+
+`capture.json` 的選填欄位 `reduce_motion` 在修改後儲存，舊檔未設定時保留 GPUI 預設值。語言、按鈕尺寸、快捷鍵提示和資料夾沿用既有偏好，不變更專案格式。Mac 由 settings、captureSettings 和 about 導向對應頁，macOptions 與 toolOptions 保留系統和工具快捷鍵的原生介面。Windows 通知區的設定與關於會叫回主視窗。兩端從關於頁發出 updates 命令，沿用 Sparkle 和已驗簽的 Velopack 流程。
+
 ## 0.1.20 編輯器與 Windows 錄影
 
 兩欄工具使用 Layout 計算按鈕、色盤、可用畫布及文字輸入邊界。capture.json 新增 chinese、button_size、export_folder，舊設定預設英文小按鈕。folder 仍是影片位置。兩種操作分別經 Command.directory 傳給原生儲存面板或錄影器。language 同步選單，version 回傳實際 bundle 或組件版本。系統原生對話框沿用作業系統語言。
