@@ -5,14 +5,14 @@
 const CAPTO_CONFIG = {
   githubRepo: 'https://github.com/cowsea2012/capto',
   macos: {
-    version: '0.1.16',
-    url: 'https://github.com/cowsea2012/capto/releases/download/v0.1.16/Capto-mac-0.1.16-arm64.zip',
-    sha256: '76415859d48c3a16255802dc333312854e4946eebe5b4ad4ae254092a61653db',
+    version: '0.1.17',
+    url: 'https://github.com/cowsea2012/capto/releases/download/v0.1.17/Capto-mac-0.1.17-arm64.zip',
+    sha256: 'b591d9f208585e1f1844361c341772f6d3c8e5f2348fca9963a98aafbc86cb07',
   },
   windows: {
-    version: '0.1.16',
-    url: 'https://github.com/cowsea2012/capto/releases/download/v0.1.16/Capto-win-0.1.16-Portable.zip',
-    sha256: '6e9fe5aab359a6b11963ef1bdea633db35a3bb6a1f9c353efc88bba1c3dae127',
+    version: '0.1.17',
+    url: 'https://github.com/cowsea2012/capto/releases/download/v0.1.17/Capto-win-0.1.17-Portable.zip',
+    sha256: 'bd51e4abd37fcd70f9ac26ba52a2a57b161c67f91bc272168aade756ac46310c',
   },
 };
 
@@ -292,7 +292,7 @@ function setupWorkbench() {
     c.arc(CARD.x + CARD.w - 118, CARD.y + 25, 4, 0, Math.PI * 2);
     c.fill();
     c.font = '600 11.5px -apple-system, "PingFang TC", sans-serif';
-    c.fillText('0.1.16 已驗證', CARD.x + CARD.w - 107, CARD.y + 29);
+    c.fillText('0.1.17 已驗證', CARD.x + CARD.w - 107, CARD.y + 29);
 
     // Left column text content
     const lx = CARD.x + 30;
