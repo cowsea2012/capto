@@ -145,7 +145,7 @@ impl Lab {
             _ => false,
         };
         let disabled = match cmd {
-            Native(N::Stop) => !matches!(self.session.state, State::Recording(_)),
+            Native(N::Stop) => !self.session.state.can_stop(),
             Native(_) => !self.session.ready || self.session.running(),
             _ if self.session.running() => true,
             Undo => !self.page.can_undo() && !self.replacements.available(true),
@@ -204,10 +204,17 @@ impl Lab {
                     )
             })
             .map(|d| match cmd {
-                Pick(tool @ (Select | Arrow)) => d.gap(px(5.)).child(tool_icon(tool, active)),
-                _ => d,
+                Pick(tool @ (Select | Arrow)) => d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .child(tool_icon(tool, active))
+                        .child(label),
+                ),
+                Color(_) => d,
+                _ => d.child(label),
             })
-            .when(!matches!(cmd, Color(_)), |d| d.child(label))
             .when_some(shortcut, |d, key| {
                 let tool = matches!(cmd, Pick(_));
                 let light = matches!(cmd, Copy | Commit);
@@ -215,7 +222,9 @@ impl Lab {
                 d.px(px(6.))
                     .gap(px(5.))
                     .when(tool && !stacked, |d| d.child(spacer()))
-                    .when(stacked, |d| d.flex_col().h(px(58.)).gap(px(1.)))
+                    .when(stacked, |d| {
+                        d.flex_col().justify_center().h(px(46.)).gap(px(2.))
+                    })
                     .child(
                         div()
                             .flex_none()
@@ -339,6 +348,8 @@ impl Lab {
                         }
                     )
                 }
+                #[cfg(windows)]
+                State::Starting => tr!("session.preparing").into(),
                 State::Saving => tr!("view.saving").into(),
                 State::Selecting if self.session.prefs.hide_shortcuts => {
                     tr!("session.select_region").into()
@@ -350,7 +361,7 @@ impl Lab {
             return row
                 .child(spacer())
                 .child(div().text_color(rgb(0xff8996)).child(label))
-                .when(matches!(self.session.state, State::Recording(_)), |d| {
+                .when(self.session.state.can_stop(), |d| {
                     d.child(button(tr!("view.stop"), N::Stop))
                 })
                 .child(spacer());
@@ -763,7 +774,9 @@ impl Render for Lab {
             paper = paper.child(frame);
         }
         let b = |s, c| self.button(s, c, cx);
-        let narrow = vp.width < px(1100.) && !self.session.prefs.hide_shortcuts;
+        // Windows modifier names occupy more space than the corresponding Mac symbols.
+        let narrow = vp.width < px(if cfg!(windows) { 1240. } else { 1100. })
+            && !self.session.prefs.hide_shortcuts;
         let top = |s, c| b(s, c).when(narrow, |d| d.flex_col().h(px(42.)).gap(px(1.)));
         let status = if self.failed {
             tr!("view.save_failed").to_string()

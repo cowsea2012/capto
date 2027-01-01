@@ -384,10 +384,15 @@ fn dot(p: &mut Pixmap, x: i32, y: i32, c: Color) {
 }
 // Same tapered seven vertices as AnnotationInteraction.arrowPoints.
 pub fn arrow(p: &mut Pixmap, a: (f32, f32), b: (f32, f32), width: f32, paint: &Paint) {
+    if let Some(path) = arrow_path(a, b, width) {
+        p.fill_path(&path, paint, FillRule::Winding, Transform::identity(), None)
+    }
+}
+fn arrow_path(a: (f32, f32), b: (f32, f32), width: f32) -> Option<tiny_skia::Path> {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let len = dx.hypot(dy);
     if len < 0.01 {
-        return;
+        return None;
     }
     let (u, v) = (dx / len, dy / len);
     let w = width.min(len / 6.);
@@ -413,7 +418,33 @@ pub fn arrow(p: &mut Pixmap, a: (f32, f32), b: (f32, f32), width: f32, paint: &P
         }
     }
     path.close();
-    if let Some(path) = path.finish() {
-        p.fill_path(&path, paint, FillRule::Winding, Transform::identity(), None)
+    path.finish()
+}
+
+// Match ToolCursor.make(.arrow) on macOS, including its tip and layered strokes.
+#[cfg(any(windows, test))]
+pub fn arrow_pointer(size: u32, color: u32) -> (Pixmap, u32, u32) {
+    let scale = size as f32 / 40.;
+    let mut image = Pixmap::new(size, size).unwrap();
+    let path = arrow_path((33., 4.), (7., 29.), 6.).unwrap();
+    let transform = Transform::from_scale(scale, scale);
+    let [_, r, g, b] = color.to_be_bytes();
+    let mut paint = Paint::default();
+    for (width, [red, green, blue]) in [(3.8, [255, 255, 255]), (1.8, [0, 0, 0]), (0.8, [r, g, b])]
+    {
+        paint.set_color_rgba8(red, green, blue, 255);
+        let stroke = Stroke {
+            width,
+            line_join: LineJoin::Round,
+            line_cap: LineCap::Round,
+            ..Default::default()
+        };
+        image.stroke_path(&path, &paint, &stroke, transform, None);
     }
+    image.fill_path(&path, &paint, FillRule::Winding, transform, None);
+    (
+        image,
+        (7. * scale).round() as u32,
+        (29. * scale).round() as u32,
+    )
 }

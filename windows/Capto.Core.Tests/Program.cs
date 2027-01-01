@@ -1,4 +1,5 @@
 using Capto.Core;
+using VisibilityMode = CaptureVisibility.Mode;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -43,6 +44,8 @@ var tests=new (string,Action)[] {
     ("background shortcut and startup policy",BackgroundPolicy),
     ("staged hotkey conflict keeps old registration",StagedHotkeyRegistration),
     ("startup diagnostics preserve failure and tolerate unavailable disk",StartupLogging),
+    ("reopen cancels recording selection, never starts encoder",ReopenSelection),
+    ("recording controls survive encoder failure and delayed start",RecordingControls),
     ("region drag completes on release without move/button-state dependency",RegionRelease),
     ("UI scale defaults, roundtrip and invalid value preserve other preferences",UiScalePreferences)
 };
@@ -390,4 +393,36 @@ static void TextClicks()
     Check(!TextClickInteraction.ShouldEdit(true,true,true,false,true));
     Check(!TextClickInteraction.ShouldEdit(true,true,false,false,false));
     Check(!TextClickInteraction.ShouldEdit(true,false,false,false,true));
+}
+
+static void ReopenSelection()
+{
+    var shown = new List<VisibilityMode>();
+    var visibility = new CaptureVisibility(shown.Add);
+    var token = visibility.Begin(true, true);
+    visibility.Reopen();
+    Check(token.IsCancellationRequested && shown.SequenceEqual([VisibilityMode.Hide, VisibilityMode.Restore]));
+    try { visibility.BeforeEncoderStart(true); throw new Exception("accepted cancelled selection"); }
+    catch (OperationCanceledException) { }
+    visibility.Finish();
+    shown.Clear();
+    visibility.Begin(false, false);
+    visibility.Finish();
+    Check(shown.Count == 0, "background screenshot must stay hidden");
+}
+static void RecordingControls()
+{
+    var shown = new List<VisibilityMode>();
+    var visibility = new CaptureVisibility(shown.Add);
+    var token = visibility.Begin(true, true);
+    visibility.BeforeEncoderStart(true);
+    Check(shown.Last() == VisibilityMode.ShowWithoutActivation);
+    visibility.Reopen();
+    Check(!token.IsCancellationRequested && shown.Last()==VisibilityMode.Restore);
+    visibility.Finish();
+    visibility.Begin(false, true);
+    visibility.BeforeEncoderStart(false);
+    Check(shown.Last() == VisibilityMode.Minimize);
+    visibility.Finish();
+    Check(shown.Last() == VisibilityMode.ShowWithoutActivation);
 }

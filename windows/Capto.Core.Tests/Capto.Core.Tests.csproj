@@ -5,6 +5,7 @@
   <ItemGroup><ProjectReference Include="../Capto.Core/Capto.Core.csproj" /></ItemGroup>
   <ItemGroup><Compile Include="../Capto.Windows/Services/StartupDiagnostics.cs" Link="StartupDiagnostics.cs" /></ItemGroup>
   <ItemGroup>
+    <Compile Include="../../prototype/gpui/native/windows/CaptureVisibility.cs" Link="CaptureVisibility.cs" />
     <Compile Include="../Capto.Windows/Services/RegionSelectionGesture.cs" Link="RegionSelectionGesture.cs" />
     <Compile Include="../Capto.Windows/Preferences.cs" Link="Preferences.cs" />
   </ItemGroup>

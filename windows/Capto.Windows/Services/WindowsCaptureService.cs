@@ -74,6 +74,24 @@ public sealed class WindowsCaptureService : ICaptureService
     internal static async Task<byte[]?> SelectRegion(System.Drawing.Rectangle[] screens,
         Func<System.Drawing.Rectangle, BitmapSource> snapshot, CancellationToken ct)
     {
+        var winner = await SelectOverlay(screens, snapshot, ct);
+        return winner?.Selection is { } selection ? Encode(new CroppedBitmap(winner.Snapshot, selection)) : null;
+    }
+    internal static async Task<(string Device, System.Drawing.Rectangle Area)?> SelectRecordingRegion(CancellationToken ct)
+    {
+        var screens = System.Windows.Forms.Screen.AllScreens.DistinctBy(s => s.Bounds).ToArray();
+        var winner = await SelectOverlay(screens.Select(s => s.Bounds).ToArray(), r => CaptureBitmap(new Native.Rect {
+            Left=r.Left, Top=r.Top, Right=r.Right, Bottom=r.Bottom
+        }), ct, recording:true);
+        if (winner == null || ct.IsCancellationRequested) return null;
+        var screen = screens.Single(s => s.Bounds == winner.DisplayBounds);
+        if (!System.Windows.Forms.Screen.AllScreens.Any(s => s.DeviceName == screen.DeviceName && s.Bounds == screen.Bounds))
+            throw new IOException("螢幕配置已變更，請重新框選。");
+        return (screen.DeviceName, winner.RecordingArea);
+    }
+    internal static async Task<RegionOverlay?> SelectOverlay(System.Drawing.Rectangle[] screens,
+        Func<System.Drawing.Rectangle, BitmapSource> snapshot, CancellationToken ct, bool recording = false)
+    {
         if (screens.Length == 0) throw new IOException("找不到可擷取的螢幕。");
         var done = new TaskCompletionSource<RegionOverlay?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var overlays = new List<RegionOverlay>();
@@ -83,7 +101,7 @@ public sealed class WindowsCaptureService : ICaptureService
             foreach (var screen in screens)
             {
                 ct.ThrowIfCancellationRequested();
-                var overlay = new RegionOverlay(screen, snapshot(screen));
+                var overlay = new RegionOverlay(screen, snapshot(screen), recording);
                 overlay.Starting += () => {
                     foreach (var other in overlays) if (other != overlay) other.ResetSelection();
                 };
@@ -96,8 +114,7 @@ public sealed class WindowsCaptureService : ICaptureService
             Native.GetCursorPos(out var point);
             var index = Array.FindIndex(screens,s=>s.Contains(point.X,point.Y));
             overlays[Math.Max(0,index)].Activate();
-            var winner = await done.Task;
-            return winner?.Selection is { } selection ? Encode(new CroppedBitmap(winner.Snapshot, selection)) : null;
+            return await done.Task;
         }
         finally
         {
@@ -222,12 +239,20 @@ public sealed class WindowsCaptureService : ICaptureService
             surface.InvalidateVisual();
         }
         public Int32Rect? Selection { get; private set; }
-        public RegionOverlay(System.Drawing.Rectangle bounds, BitmapSource image)
+        public System.Drawing.Rectangle DisplayBounds => bounds;
+        public System.Drawing.Rectangle RecordingArea => Selection is { } r
+            ? new(r.X, r.Y, r.Width & ~1, r.Height & ~1)
+            : throw new InvalidOperationException("尚未選取錄影範圍");
+        public RegionOverlay(System.Drawing.Rectangle bounds, BitmapSource image, bool recording = false)
         {
             this.bounds = bounds; Snapshot = image; ShowActivated=false;
             WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Topmost = true;
             Background = Brushes.Black; Cursor = Cursors.Cross; WindowStartupLocation = WindowStartupLocation.Manual;
-            surface = new RegionVisual(image); Content = surface;
+            surface = new RegionVisual(image, recording); Content = surface;
+            if (recording) {
+                Title = "Capto · 框選錄影區域";
+                MouseRightButtonDown += (_, e) => { e.Handled = true; Close(); };
+            }
             void Place() => Native.SetWindowPos(new WindowInteropHelper(this).Handle, new nint(-1), bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0x0010);
             SourceInitialized += (_, _) => Place();
             Loaded += (_, _) => Place();
@@ -281,7 +306,7 @@ public sealed class WindowsCaptureService : ICaptureService
             Selection = new Int32Rect(x, y, w, h); Completed?.Invoke();
         }
     }
-    sealed class RegionVisual(BitmapSource image) : FrameworkElement
+    sealed class RegionVisual(BitmapSource image, bool recording) : FrameworkElement
     {
         public Rect? Selection { get; set; }
         protected override void OnRender(DrawingContext dc)
@@ -289,12 +314,21 @@ public sealed class WindowsCaptureService : ICaptureService
             var scaleX = ActualWidth / image.PixelWidth; var scaleY = ActualHeight / image.PixelHeight;
             dc.DrawImage(image, new Rect(0, 0, ActualWidth, ActualHeight));
             dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(95, 0, 0, 0)), null, new Rect(0, 0, ActualWidth, ActualHeight));
+            if (recording && Selection == null)
+            {
+                var hint = new FormattedText("拖曳框選錄影區域    ·    Esc 或右鍵取消", System.Globalization.CultureInfo.CurrentCulture,
+                    FlowDirection.LeftToRight, new Typeface("Microsoft JhengHei UI"), 15, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+                var x = Math.Max(12, (ActualWidth - hint.Width) / 2);
+                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(32,35,40)), null, new Rect(x-12,14,hint.Width+24,hint.Height+16),8,8);
+                dc.DrawText(hint,new Point(x,22));
+            }
             if (Selection is { } physical)
             {
                 var region = new Rect(physical.X * scaleX, physical.Y * scaleY, physical.Width * scaleX, physical.Height * scaleY);
                 dc.PushClip(new RectangleGeometry(region)); dc.DrawImage(image, new Rect(0, 0, ActualWidth, ActualHeight)); dc.Pop();
                 dc.DrawRectangle(null, new Pen(Brushes.White, 1), region);
-                var text = new FormattedText($"{Math.Round(physical.Width)} × {Math.Round(physical.Height)}  •  Esc 取消", System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                int Dimension(double value) => recording ? (int)value & ~1 : (int)Math.Round(value);
+                var text = new FormattedText($"{Dimension(physical.Width)} × {Dimension(physical.Height)}  •  Esc 取消", System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
                     new Typeface("Microsoft JhengHei UI"), 14, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
                 var position = new System.Windows.Point(Math.Clamp(region.Left, 0, Math.Max(0, ActualWidth - text.Width - 12)), Math.Clamp(region.Bottom + 8, 0, Math.Max(0, ActualHeight - text.Height - 10)));
                 dc.DrawRectangle(Brushes.Black, null, new Rect(position.X - 4, position.Y - 2, text.Width + 8, text.Height + 4)); dc.DrawText(text, position);

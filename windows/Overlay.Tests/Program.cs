@@ -8,11 +8,15 @@ using ScreenRect = System.Drawing.Rectangle;
 static class Program
 {
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
         var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
         app.Startup+=async (_,_)=>{
-            try { await Exercise(app); app.Shutdown(0); }
+            try {
+                if (args is ["--bridge", var host]) await RecordingBridge.Exercise(host);
+                else await Exercise(app);
+                app.Shutdown(0);
+            }
             catch(Exception ex) { Console.Error.WriteLine(ex); app.Shutdown(1); }
         };
         return app.Run();
@@ -43,6 +47,17 @@ static class Program
         var cancel=Capture.SelectRegion(screens,Frame,CancellationToken.None);
         Visible().Last().Close();
         if(await cancel!=null || Visible().Length!=0) throw new Exception("Cancel left overlays");
+        var pick=Capture.SelectOverlay(screens,Frame,CancellationToken.None,recording:true);
+        var second=Visible().Single(w=>w.DisplayBounds.Left<0);
+        second.Begin(second.Local(-395,-75)); second.End(second.Local(-298,6));
+        var chosen=await pick;
+        if(chosen!=second || chosen.RecordingArea!=new ScreenRect(5,5,96,80) || Visible().Length!=0)
+            throw new Exception("Recording crop must be display-local and even");
+        using var cancelPick=new CancellationTokenSource();
+        var abandoned=Capture.SelectOverlay(screens,Frame,cancelPick.Token,recording:true);
+        cancelPick.Cancel();
+        if(await abandoned!=null || Visible().Length!=0) throw new Exception("Reopen left a recording overlay");
+        Console.WriteLine("Recording on secondary display and cancellation on reopen passed");
         Console.WriteLine("Two WPF overlays, secondary crop with negative origin, and cancellation passed");
     }
 }

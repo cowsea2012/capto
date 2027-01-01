@@ -10,7 +10,7 @@ using Forms = System.Windows.Forms;
 using Drawing = System.Drawing;
 
 record ExportOptions(bool jpeg, double quality, double[] background, string? path);
-record Command(string action, bool audio, bool shadows, string? directory, string captureKey, string stopKey, string? dragPath, ExportOptions? export);
+record Command(string action, bool audio, bool shadows, string? directory, string captureKey, string stopKey, string? dragPath, ExportOptions? export, bool editorExcluded = false);
 
 // Only the parent process owns the editor. Pipe messages never need an on-disk screenshot.
 sealed class Host
@@ -105,7 +105,8 @@ sealed class Host
     GlobalHotkeys? keys;
     string[] letters = ["", ""];
     Movie? movie;
-    bool busy, closing, restoreEditor;
+    readonly CaptureVisibility visibility;
+    bool busy, closing;
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(nint hwnd, int cmd);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
@@ -139,7 +140,17 @@ sealed class Host
         if (pid != actual || actual == 0) return;
         new Host(handle).Run();
     }
-    Host(nint handle) => editor = handle;
+    Host(nint handle)
+    {
+        editor = handle;
+        visibility = new(mode => ShowWindowAsync(editor, mode switch {
+            CaptureVisibility.Mode.Hide => 0,                  // SW_HIDE
+            CaptureVisibility.Mode.ShowWithoutActivation => 4, // SW_SHOWNOACTIVATE
+            CaptureVisibility.Mode.Minimize => 7,              // SW_SHOWMINNOACTIVE
+            CaptureVisibility.Mode.Restore => 9,               // SW_RESTORE
+            _ => throw new ArgumentOutOfRangeException(nameof(mode))
+        }));
+    }
     void Emit(string kind, string value = "") => Packet(kind, Encoding.UTF8.GetBytes(value));
     void Packet(string kind, byte[] data)
     {
@@ -157,6 +168,7 @@ sealed class Host
     {
         if (closing) return;
         closing = true;
+        visibility.CancelSelection();
         if (movie != null) movie.Stop();
         else app.Shutdown();
     }
@@ -165,8 +177,8 @@ sealed class Host
         var old = tray.ContextMenuStrip;
         var menu = new Forms.ContextMenuStrip();
         void Add(string name,string action) => menu.Items.Add(name,null,(_,_)=>Emit("request",action));
-        Add("開啟 " + Name, "show");
-        if (active) Add("停止錄影", "stop");
+        menu.Items.Add("開啟 " + Name, null, (_,_) => visibility.Reopen());
+        if (active) menu.Items.Add("停止錄影", null, (_,_) => StopRecording());
         else {
             Add("框選並複製", "region");
             Add("全螢幕並複製", "display");
@@ -200,7 +212,7 @@ sealed class Host
             var icon=Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!);
             if(icon!=null) { appIcon=icon; app.Exit+=(_,_)=>icon.Dispose(); }
             Menu(false);
-            tray.DoubleClick += (_,_) => Emit("request","show");
+            tray.DoubleClick += (_,_) => visibility.Reopen();
             tray.Visible = true;
             Emit("ready");
 #if CAPTO_INSTALLED
@@ -213,7 +225,10 @@ sealed class Host
                 try {
                     while (await input.ReadLineAsync() is { } line) {
                         var cmd = JsonSerializer.Deserialize<Command>(line);
-                        if (cmd != null) await app.Dispatcher.InvokeAsync(() => Handle(cmd)).Task.Unwrap();
+                        if (cmd == null) continue;
+                        // Keep receiving reopen/stop while the user picks a recording region.
+                        var task = await app.Dispatcher.InvokeAsync<Task>(() => Handle(cmd));
+                        if (cmd.action != "record") await task;
                     }
                 } finally { await app.Dispatcher.InvokeAsync(Shutdown); }
             });
@@ -221,10 +236,15 @@ sealed class Host
         app.Exit += (_,_) => { keys?.Dispose(); tray.Visible=false; tray.Dispose(); };
         app.Run();
     }
-    void Restore()
+    void StopRecording()
     {
-        if (restoreEditor) ShowWindowAsync(editor, 8);
-        restoreEditor=false;
+        if (movie is not { } active) return;
+        try {
+            if (active.Stop()) Emit("stopping");
+        } catch (Exception e) {
+            visibility.Reopen();
+            Emit("stopFailed", e.Message);
+        }
     }
     static HotkeyBinding ParseShortcut(int id,string label)
     {
@@ -243,6 +263,8 @@ sealed class Host
     }
     async Task Handle(Command cmd)
     {
+        bool ownsCapture = false;
+        var selection = CancellationToken.None;
         try {
             switch (cmd.action) {
 #if CAPTO_INSTALLED
@@ -274,7 +296,7 @@ sealed class Host
                         Emit("exportReady",JsonSerializer.Serialize(options with {path=save.FileName}));
                     } catch(Exception e) { Emit("exportFailed"); MessageBox.Show(e.Message,Name); }
                     return;
-                case "show": ShowWindowAsync(editor,9); return;
+                case "show": visibility.Reopen(); return;
                 case "hide": ShowWindowAsync(editor,0); return;
                 case "sound": System.Media.SystemSounds.Asterisk.Play(); return;
                 case "drag":
@@ -295,33 +317,35 @@ sealed class Host
                     letters=next;
                     Emit("keys");
                     return;
-                case "stop": movie?.Stop(); return;
+                case "stop": StopRecording(); return;
                 case "record": case "region": case "display": case "window": break;
                 default: throw new InvalidOperationException("不支援的操作");
             }
             if (busy || movie != null) throw new InvalidOperationException("已有擷取進行中");
-            busy = true;
-            restoreEditor = IsWindowVisible(editor);
-            if (restoreEditor) ShowWindowAsync(editor,0);
-            await Task.Delay(200);
+            busy = ownsCapture = true;
+            selection = visibility.Begin(IsWindowVisible(editor), cmd.action == "record");
+            await Task.Delay(200, selection);
             if (IsWindowVisible(editor)) throw new InvalidOperationException("無法隱藏編輯器，未開始擷取");
             if (cmd.action=="record") {
-                using var selector = new RegionForm();
-                if (selector.ShowDialog()!=Forms.DialogResult.OK) { Emit("cancel");return; }
-                var bounds=selector.Area;
-                var device=selector.Display.DeviceName;
-                selector.Hide();
-                await Task.Delay(180);
+                var selected = await WindowsCaptureService.SelectRecordingRegion(selection);
+                if (selected is not { } region) { Emit("cancel"); return; }
+                await Task.Delay(180, selection);
                 if (closing) return;
-                var recording = new Movie(device,bounds,cmd.directory,cmd.audio);
+                // Excluded editor shows controls immediately. Otherwise keep a taskbar button.
+                visibility.BeforeEncoderStart(cmd.editorExcluded);
+                Emit("starting");
+                var recording = new Movie(region.Device,region.Area,cmd.directory,cmd.audio);
                 movie=recording;
                 Menu(true);
                 try {
                     recording.Start((kind,data)=>app.Dispatcher.BeginInvoke(() => {
                         if (movie != recording) return;
                         if (kind=="started") { Emit(kind); return; }
-                        movie=null; recording.Dispose(); Restore(); Menu(false);
-                        Emit(kind,data);
+                        movie=null;
+                        visibility.Finish();
+                        Menu(false);
+                        try { recording.Dispose(); }
+                        finally { Emit(kind,data); }
                         if(closing) app.Shutdown();
                     }));
                 } catch { movie=null;recording.Dispose();Menu(false);throw; }
@@ -330,42 +354,15 @@ sealed class Host
                 var bytes=await capture.CaptureAsync(mode,owner);
                 if (bytes==null) Emit("cancel"); else Packet("png",bytes);
             }
+        } catch (OperationCanceledException) when (selection.IsCancellationRequested) {
+            Emit("cancel");
         } catch (Exception ex) { Emit(cmd.action=="keys"?"conflict":"error",ex.Message); }
-        finally { busy=false; if (movie==null) Restore(); }
-    }
-}
-
-// Per-monitor V2. All coordinates sent to the encoder are display-local physical pixels.
-sealed class RegionForm : Forms.Form
-{
-    public readonly Forms.Screen Display=Forms.Screen.FromPoint(Forms.Cursor.Position);
-    public Drawing.Rectangle Area {get; private set;}
-    Drawing.Point? start;
-    public RegionForm()
-    {
-        FormBorderStyle=Forms.FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;
-        AutoScaleMode=Forms.AutoScaleMode.None;StartPosition=Forms.FormStartPosition.Manual;
-        Bounds=Display.Bounds;BackColor=Drawing.Color.Black;Opacity=0.45;
-        Cursor=Forms.Cursors.Cross;DoubleBuffered=true;
-        KeyDown+=(_,e)=> { if(e.KeyCode==Forms.Keys.Escape) DialogResult=Forms.DialogResult.Cancel; };
-        MouseDown+=(_,e)=> {if(e.Button==Forms.MouseButtons.Left){start=e.Location;Capture=true;}};
-        MouseMove+=(_,e)=>UpdateArea(e.Location);
-        MouseUp+=(_,e)=> {
-            if (start==null || e.Button!=Forms.MouseButtons.Left) return;
-            UpdateArea(e.Location);Capture=false;start=null;
-            if (Area.Width>=2 && Area.Height>=2) DialogResult=Forms.DialogResult.OK;
-        };
-        Paint+=(_,e)=> {
-            e.Graphics.DrawRectangle(Drawing.Pens.White,Area);
-            e.Graphics.DrawString($"拖曳框選錄影    {Area.Width} × {Area.Height} px    Esc 取消",Font,Drawing.Brushes.White,12,12);
-        };
-    }
-    void UpdateArea(Drawing.Point point)
-    {
-        if (start is not { } a) return;
-        int x=Math.Clamp(point.X,0,ClientSize.Width), y=Math.Clamp(point.Y,0,ClientSize.Height);
-        Area=new(Math.Min(a.X,x),Math.Min(a.Y,y),Math.Abs(a.X-x)&~1,Math.Abs(a.Y-y)&~1);
-        Invalidate();
+        finally {
+            if (ownsCapture) {
+                busy=false;
+                if (movie==null) visibility.Finish();
+            }
+        }
     }
 }
 

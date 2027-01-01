@@ -102,7 +102,14 @@ mod backend {
         os::windows::process::CommandExt,
         process::{ChildStdin, Stdio},
     };
-    pub struct Bridge(ChildStdin);
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SW_RESTORE, SetWindowDisplayAffinity, ShowWindowAsync, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    };
+    pub struct Bridge {
+        stdin: ChildStdin,
+        editor: isize,
+        excluded: bool,
+    }
     fn packet(input: &mut impl Read) -> Result<Event> {
         let mut len = [0];
         input.read_exact(&mut len)?;
@@ -153,13 +160,44 @@ mod backend {
                 let _ = tx.try_send(Event("offline".into(), vec![]));
                 let _ = child.wait();
             });
-            Ok(Self(stdin))
+            Ok(Self {
+                stdin,
+                editor: hwnd.hwnd.get(),
+                excluded: false,
+            })
         }
         pub fn send(&mut self, cmd: &Command<'_>) -> Result<()> {
-            let mut line = serde_json::to_vec(cmd)?;
+            let mut line = if cmd.action == "record" {
+                let mut message = serde_json::to_value(cmd)?;
+                // Only the process that owns the top-level HWND can set capture affinity.
+                self.excluded = unsafe {
+                    SetWindowDisplayAffinity(self.editor as _, WDA_EXCLUDEFROMCAPTURE) != 0
+                };
+                message["editorExcluded"] = self.excluded.into();
+                serde_json::to_vec(&message)?
+            } else {
+                serde_json::to_vec(cmd)?
+            };
             line.push(b'\n');
-            self.0.write_all(&line)?;
+            if let Err(error) = self.stdin.write_all(&line) {
+                if cmd.action == "record" {
+                    self.end_capture(false);
+                }
+                return Err(error.into());
+            }
             Ok(())
+        }
+        pub fn end_capture(&mut self, offline: bool) {
+            unsafe {
+                if self.excluded {
+                    SetWindowDisplayAffinity(self.editor as _, WDA_NONE);
+                    self.excluded = false;
+                }
+                // A crashed bridge cannot unhide the editor on our behalf.
+                if offline {
+                    ShowWindowAsync(self.editor as _, SW_RESTORE);
+                }
+            }
         }
     }
 }

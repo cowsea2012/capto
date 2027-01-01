@@ -346,3 +346,25 @@ fn export_panel_applies_one_time_options_without_changing_project() {
     assert_eq!(page.doc, before);
     assert!(!page.can_undo());
 }
+
+#[test]
+fn arrow_cursor_follows_mac_tip_color_and_dpi() {
+    for (size, x, y) in [(40, 7, 29), (50, 9, 36), (60, 11, 44), (80, 14, 58)] {
+        let (image, hx, hy) = crate::page::arrow_pointer(size, 0xf03b6a);
+        assert_eq!((hx, hy), (x, y));
+        assert!(image.pixel(x, y).unwrap().alpha() > 0);
+        assert_eq!(image.pixel(size - 1, 0).unwrap().alpha(), 0);
+        assert!(
+            image
+                .pixels()
+                .iter()
+                .any(|c| c.red() == 240 && c.green() == 59 && c.blue() == 106 && c.alpha() == 255)
+        );
+        assert!(
+            image
+                .pixels()
+                .iter()
+                .any(|c| c.alpha() > 0 && c.alpha() < 255)
+        );
+    }
+}

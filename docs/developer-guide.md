@@ -1,5 +1,13 @@
 # Capto 開發說明
 
+## Windows 錄影與箭頭游標修正（0.1.19）
+
+Windows 框選速拍與錄影共用 WindowsCaptureService 的每螢幕 WPF 遮罩。錄影傳出該螢幕的 device name 及本地實體像素，寬高向下取偶數。錄影橋接的選區等待不可佔住命令讀取。CaptureVisibility 只在選區未完成時讓重新開啟取消選區。影片編碼器初始化前提供控制列或工作列入口，停止、取消與錯誤都要恢復視窗。通知區直接叫回編輯器及要求停止。單例重新啟動的顯示要求與檔案匯入分開處理，只有匯入等待錄影結束。
+
+由持有 HWND 的 Rust 編輯器在錄影前請求 WDA_EXCLUDEFROMCAPTURE，將結果放進 record 的 editorExcluded，收到終止事件後清除。若橋接程序斷線，編輯器自行恢復視窗。Windows 使用與 Mac ToolCursor 一致的 40 點箭頭、(7,29) 尖端、雙層輪廓及縮放，沿用畫布箭頭路徑。Windows 使用預乘 BGRA 的 top-down DIB 及按列對齊的遮罩。
+
+驗證包含 Capto.Core.Tests 的視窗狀態、Overlay.Tests 的雙屏選區、GPUI 的箭頭像素測試及 Windows 目標檢查。實際編碼、排除畫面、停止後檔案和跨 DPI 外觀需在 Windows 上另驗。
+
 ## 0.1.18 官網與發佈安全
 
 - Cloudflare Pages 監看 main 的 `site/*` 並直接部署 `site`。一般 push 不會建置 App。Windows 工作流程僅手動啟動，Mac 在本機打包，正式發佈需要本機簽署。

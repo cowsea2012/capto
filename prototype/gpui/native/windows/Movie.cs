@@ -31,6 +31,12 @@ sealed class Movie : IDisposable
         recorder.OnStatusChanged+=(_,e)=> { if(e.Status==RecorderStatus.Recording) emit("started",""); };
         recorder.Record(path);
     }
-    public void Stop(){ if(!stopping){recorder.Stop();stopping=true;} }
+    public bool Stop()
+    {
+        if (stopping) return false;
+        recorder.Stop();
+        stopping=true;
+        return true;
+    }
     public void Dispose()=>recorder.Dispose();
 }

@@ -3,7 +3,10 @@ use gpui::{Bounds, Pixels};
 use std::{cell::RefCell, ptr::null_mut};
 use windows_sys::Win32::{
     Foundation::{HWND, POINT},
-    Graphics::Gdi::{CreateBitmap, DeleteObject, ScreenToClient},
+    Graphics::Gdi::{
+        BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS, DeleteObject,
+        ScreenToClient,
+    },
     UI::{
         Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::*,
@@ -29,44 +32,44 @@ impl Drop for Arrow {
     }
 }
 fn make_cursor(n: i32, color: u32) -> HCURSOR {
-    let mut pixels = vec![0u32; (n * n) as usize];
-    for y in 0..n {
-        for x in 0..n {
-            let u = (n - 1 - x) as f32 / n as f32;
-            let v = y as f32 / n as f32;
-            let shape = |outline: f32| {
-                (u.max(v) <= 0.48 + outline && (u + v) <= 0.58 + outline)
-                    || ((u - v).abs() <= 0.085 + outline && u + v <= 1.65 + outline)
-            };
-            pixels[(y * n + x) as usize] = if shape(0.) {
-                0xff000000 | color
-            } else if shape(0.055) {
-                0xffffffff
-            } else {
-                0
-            };
-        }
-    }
-    // n is a multiple of 16. Both arrays cover every scan line. CreateIconIndirect
-    // copies the bitmaps even though the cursor outlives the source buffers.
-    let mask = vec![0u8; (n * n / 8) as usize];
+    let (image, x_hotspot, y_hotspot) = crate::page::arrow_pointer(n as u32, color);
+    // A top-down 32-bit DIB keeps anti-aliased premultiplied BGRA pixels.
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: n,
+            biHeight: -n,
+            biPlanes: 1,
+            biBitCount: 32,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mask = vec![0u8; (((n + 15) / 16) * 2 * n) as usize];
     unsafe {
-        let rgb = CreateBitmap(n, n, 1, 32, pixels.as_ptr().cast());
+        let mut bits = null_mut();
+        let rgb = CreateDIBSection(null_mut(), &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+        if rgb.is_null() {
+            return null_mut();
+        }
+        let pixels = std::slice::from_raw_parts_mut(bits.cast::<u8>(), image.data().len());
+        pixels.copy_from_slice(image.data());
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
         let mono = CreateBitmap(n, n, 1, 1, mask.as_ptr().cast());
-        let result = if rgb.is_null() || mono.is_null() {
+        let result = if mono.is_null() {
             null_mut()
         } else {
             CreateIconIndirect(&ICONINFO {
                 fIcon: 0,
-                xHotspot: (n - 1) as u32,
-                yHotspot: 0,
+                xHotspot: x_hotspot,
+                yHotspot: y_hotspot,
                 hbmMask: mono,
                 hbmColor: rgb,
             })
         };
-        if !rgb.is_null() {
-            DeleteObject(rgb);
-        }
+        DeleteObject(rgb);
         if !mono.is_null() {
             DeleteObject(mono);
         }
@@ -86,6 +89,7 @@ fn apply(hwnd: HWND) -> bool {
         // Convert the desktop pointer to the same physical client pixels as the mask.
         unsafe {
             if GetCursorPos(&mut pos) == 0
+                || WindowFromPoint(pos) != hwnd
                 || ScreenToClient(hwnd, &mut pos) == 0
                 || !(left..right).contains(&pos.x)
                 || !(top..bottom).contains(&pos.y)
@@ -140,7 +144,7 @@ pub fn update(bounds: Bounds<Pixels>, scale: f32, ink: Option<u32>) {
             to_px(bounds.right()),
             to_px(bounds.bottom()),
         ];
-        let n = ((1.5 * scale).round() as i32).clamp(1, 8) * 16;
+        let n = (40. * scale).round().clamp(40., 320.) as i32;
         if a.ink != ink || n != a.size {
             let cursor = ink.map_or(null_mut(), |c| make_cursor(n, c));
             let old = std::mem::replace(&mut a.cursor, cursor);
@@ -156,5 +160,27 @@ pub fn update(bounds: Bounds<Pixels>, scale: f32, ink: Option<u32>) {
                 }
             }
         }
+        let hwnd = a.hwnd;
+        drop(a);
+        if !hwnd.is_null() {
+            apply(hwnd);
+        }
     });
+}
+
+#[cfg(test)]
+#[test]
+fn native_cursor_hotspot_matches_tip_at_multiple_scales() {
+    unsafe {
+        for (size, x, y) in [(40, 7, 29), (50, 9, 36), (60, 11, 44), (80, 14, 58)] {
+            let handle = make_cursor(size, 0xff296e);
+            assert!(!handle.is_null());
+            let mut info = ICONINFO::default();
+            assert_ne!(GetIconInfo(handle, &mut info), 0);
+            assert_eq!((info.fIcon, info.xHotspot, info.yHotspot), (0, x, y));
+            DeleteObject(info.hbmColor);
+            DeleteObject(info.hbmMask);
+            DestroyCursor(handle);
+        }
+    }
 }

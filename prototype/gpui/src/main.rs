@@ -1258,6 +1258,14 @@ fn main() {
                         while let Ok(path) = incoming.recv().await {
                             loop {
                                 match this.update_in(cx, |s, w, cx| {
+                                    // Reopening the app must reach the recording controls immediately.
+                                    // A file import can still wait until editing or capture finishes.
+                                    if path.as_os_str().is_empty() {
+                                        s.session.send("show");
+                                        w.activate_window();
+                                        cx.activate(true);
+                                        return true;
+                                    }
                                     if s.busy
                                         || s.session.running()
                                         || s.drag.is_some()
@@ -1268,11 +1276,7 @@ fn main() {
                                     }
                                     w.activate_window();
                                     cx.activate(true);
-                                    if path.as_os_str().is_empty() {
-                                        s.session.send("show");
-                                    } else {
-                                        s.dropped(&ExternalPaths(vec![path.clone()].into()), w, cx);
-                                    }
+                                    s.dropped(&ExternalPaths(vec![path.clone()].into()), w, cx);
                                     true
                                 }) {
                                     Ok(false) => {

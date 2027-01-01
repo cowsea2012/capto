@@ -6,7 +6,7 @@ on:
       version:
         description: "Semantic version to package (X.Y.Z)"
         required: true
-        default: "0.1.18"
+        default: "0.1.19"
         type: string
 
 permissions: {}
@@ -59,6 +59,9 @@ jobs:
             prototype/gpui/target
           restore-keys: capto-win-x64-v1-
           key: capto-win-x64-v1-${{ hashFiles('prototype/gpui/Cargo.lock','prototype/gpui/rust-toolchain.toml') }}
+      - name: Verify recording visibility and core policy
+        shell: pwsh
+        run: dotnet run --project windows/Capto.Core.Tests -c Release -p:RestoreLockedMode=true
       - name: Verify update client
         shell: pwsh
         run: dotnet run --project windows/Capto.Update.Tests -c Release -p:RestoreLockedMode=true
@@ -99,6 +102,10 @@ jobs:
           $p = Start-Process unpack/current/Capto.exe -ArgumentList '--check-update-source' -RedirectStandardError stderr.txt -RedirectStandardOutput stdout.txt -Wait -PassThru
           Get-Content stdout.txt, stderr.txt
           if ($p.ExitCode -ne 0) { throw "Unexpected update result $($p.ExitCode)" }
+      - name: Reopen editor during recording selection in packaged bridge
+        timeout-minutes: 2
+        shell: pwsh
+        run: dotnet run --project windows/Overlay.Tests -c Release --no-build -- --bridge unpack/current/Capto.exe
       - name: Stage release artifacts
         shell: pwsh
         run: |

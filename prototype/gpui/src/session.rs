@@ -30,14 +30,28 @@ pub enum State {
         clipboard: bool,
     },
     Selecting,
+    #[cfg(windows)]
+    Starting,
     Recording(Instant),
     Saving,
 }
 impl State {
+    fn can_start_recording(self) -> bool {
+        #[cfg(windows)]
+        if self == Self::Starting {
+            return true;
+        }
+        self == Self::Selecting
+    }
+    pub fn can_stop(self) -> bool {
+        self.start(NativeAction::Stop).is_some()
+    }
     pub fn start(self, action: NativeAction) -> Option<Self> {
         match (self, action) {
             (Self::Idle, NativeAction::Shot(_, clipboard)) => Some(Self::Shot { clipboard }),
             (Self::Idle, NativeAction::Record) => Some(Self::Selecting),
+            #[cfg(windows)]
+            (Self::Starting, NativeAction::Stop) => Some(Self::Saving),
             (Self::Recording(_), NativeAction::Stop) => Some(Self::Saving),
             _ => None,
         }
@@ -473,8 +487,40 @@ impl Lab {
             _ => {}
         }
     }
+    fn recording_timer(&mut self, cx: &mut Context<Self>) {
+        let start = Instant::now();
+        self.session.state = State::Recording(start);
+        self.session.denied = false;
+        self.note(tr!("session.recording"));
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                if !this
+                    .update(cx, |s, cx| {
+                        if s.session.state != State::Recording(start) {
+                            return false;
+                        }
+                        cx.notify();
+                        true
+                    })
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
     fn native_event(&mut self, Event(kind, data): Event, w: &mut Window, cx: &mut Context<Self>) {
         use NativeAction::*;
+        #[cfg(windows)]
+        if matches!(
+            kind.as_str(),
+            "saved" | "cancel" | "error" | "denied" | "offline"
+        ) && let Some(bridge) = self.session.bridge.as_mut()
+        {
+            bridge.end_capture(kind == "offline");
+        }
         let value = || String::from_utf8_lossy(&data);
         cx.notify();
         match kind.as_str() {
@@ -679,29 +725,30 @@ impl Lab {
                     self.note(tr!("session.invalid_capture"))
                 }
             }
-            "started" if self.session.state == State::Selecting => {
-                let start = Instant::now();
-                self.session.state = State::Recording(start);
-                self.session.denied = false;
-                self.note(tr!("session.recording"));
-                cx.spawn(async move |this, cx| {
-                    loop {
-                        cx.background_executor().timer(Duration::from_secs(1)).await;
-                        if !this
-                            .update(cx, |s, cx| {
-                                if s.session.state != State::Recording(start) {
-                                    return false;
-                                }
-                                cx.notify();
-                                true
-                            })
-                            .unwrap_or(false)
-                        {
-                            break;
-                        }
-                    }
-                })
-                .detach();
+            #[cfg(windows)]
+            "starting" if self.session.state == State::Selecting => {
+                self.session.state = State::Starting;
+                self.note(tr!("session.preparing"));
+            }
+            #[cfg(windows)]
+            "stopping" if self.session.running() => {
+                self.session.state = State::Saving;
+                self.note(tr!("session.finalizing"));
+            }
+            #[cfg(windows)]
+            "stopFailed" => {
+                self.recording_timer(cx);
+                self.note(tr!("session.stop_first"));
+                let _alert = w.prompt(
+                    PromptLevel::Warning,
+                    tr!("session.error_title"),
+                    Some(&value()),
+                    &[tr!("session.ok")],
+                    cx,
+                );
+            }
+            "started" if self.session.state.can_start_recording() => {
+                self.recording_timer(cx);
             }
             "saved" => {
                 self.session.state = State::Idle;
@@ -765,6 +812,13 @@ mod tests {
             State::Idle.start(NativeAction::Shot("display", true)),
             State::Idle.start(NativeAction::Shot("display", false))
         );
+    }
+    #[cfg(windows)]
+    #[test]
+    fn stop_before_first_frame_cannot_restart_timer() {
+        assert!(State::Starting.can_stop());
+        let saving = State::Starting.start(NativeAction::Stop).unwrap();
+        assert!(!saving.can_start_recording() && !saving.can_stop());
     }
     #[cfg(windows)]
     #[test]
