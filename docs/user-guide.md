@@ -1,8 +1,8 @@
 # Capto 使用說明
 
-## Capto 0.1.17 · Windows 與 Mac
+## Capto 0.1.18 · Windows 與 Mac
 
-從 [GitHub Releases](https://github.com/cowsea2012/capto/releases/latest) 下載對應平台。兩版均採用 Rust＋GPUI 編輯器。Windows 已開啟舊版可從通知區選「檢查或繼續更新…」，Mac 可從 Capto 選單檢查更新。更新時請先結束錄影並保存工作。Windows ZIP 沒有發行者程式簽章，Mac 以 Apple Development 簽署，尚未公證。
+從 [Capto 官網](https://capto.kenlao.net/) 選擇平台，下載後比對該版本的 ZIP SHA-256。官網無法取得已驗證的更新資料時會顯示內建版本。兩版均採用 Rust＋GPUI 編輯器。Windows 可從通知區選「檢查或繼續更新…」，Mac 可從 Capto 選單檢查更新。更新時請先結束錄影並保存工作。Windows ZIP 沒有發行者程式簽章，Mac 以 Apple Development 簽署，尚未公證。
 
 ### Windows 十字速拍和複製
 
@@ -32,7 +32,9 @@
 
 5） 啟動時會查詢更新。也可右鍵通知區圖示選「檢查或繼續更新…」。有新版時確認下載及安裝。若正在錄影或寫入，請待操作完成再選一次。保留最外層的 `Update.exe`、`current` 和 `Data`。移動時先從通知區結束，再搬整個資料夾。
 
-原先收到 0.1.15 的使用者不用重裝。0.1.12 可在「功能選單 → 更新 → 檢查更新」取得新版。分享時只轉傳原始 ZIP，已使用的資料夾可能含有私人圖片、自動恢復資料及設定。
+從 0.1.18 起，正式版只接受內建的更新來源和公鑰。若曾自行修改更新設定而無法更新，請結束程式，將 `Data/update-settings.json` 移至其他資料夾保留，再重新啟動。若要停用更新，可在該檔填入 `{"sourceUrl":""}`。
+
+分享時只轉傳原始 ZIP，已使用的資料夾可能含有私人圖片、自動恢復資料及設定。
 
 ## Mac Rust＋GPUI 版
 

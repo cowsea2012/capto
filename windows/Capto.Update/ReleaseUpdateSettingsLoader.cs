@@ -6,18 +6,34 @@ namespace Capto.Update;
 
 public sealed record ReleaseUpdateConfiguration(UpdateSettings Settings, string? ManualDownloadUrl);
 
-/// <summary>Reads one complete user override or the packaged release settings and public key.</summary>
+/// <summary>Trust only embedded release settings. An explicit local opt-out is still supported.</summary>
 public static class ReleaseUpdateSettingsLoader
 {
     public static ReleaseUpdateConfiguration Load(string dataDirectory, Stream packagedSettings, Stream packagedPublicKey)
     {
         var overridePath = Path.Combine(dataDirectory, "update-settings.json");
         if (File.Exists(overridePath))
-            return Parse(File.ReadAllText(overridePath), null);
+        {
+            var json = File.ReadAllText(overridePath);
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                !root.TryGetProperty("sourceUrl", out var source) ||
+                source.ValueKind != JsonValueKind.String || source.GetString() != "")
+                throw new InvalidDataException("正式版僅接受停用更新的設定。");
+            var local = Parse(json);
+            if (local.Settings.LocalUnsignedTest || !string.IsNullOrEmpty(local.Settings.PublicKeyPem) ||
+                local.ManualDownloadUrl is not null)
+                throw new InvalidDataException("正式版禁止覆蓋更新公鑰或下載網址。");
+            return local;
+        }
 
         using var settingsReader = new StreamReader(packagedSettings, Encoding.UTF8, true, 1024, true);
         using var keyReader = new StreamReader(packagedPublicKey, Encoding.UTF8, true, 1024, true);
-        return Parse(settingsReader.ReadToEnd(), keyReader.ReadToEnd());
+        var packaged = Parse(settingsReader.ReadToEnd(), keyReader.ReadToEnd());
+        if (packaged.Settings.LocalUnsignedTest)
+            throw new InvalidDataException("正式版禁止未簽署更新。");
+        return packaged;
     }
 
     public static ReleaseUpdateConfiguration Parse(string json, string? packagedPublicKey = null)

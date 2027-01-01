@@ -1,5 +1,12 @@
 # Capto 開發說明
 
+## 0.1.18 官網與發佈安全
+
+- Cloudflare Pages 監看 main 的 `site/*` 並直接部署 `site`。一般 push 不會建置 App。Windows 工作流程僅手動啟動，Mac 在本機打包，正式發佈需要本機簽署。
+- 官網以內建 RSA 公鑰驗證 Release 說明中的 `capto-downloads-v1` 簽章。簽署訊息是 ASCII 的 `capto-downloads-v1 X.Y.Z MAC_SHA256 WIN_SHA256`，以單一空格分隔、雜湊使用小寫、無結尾換行。只接受 immutable 正式版、嚴格較新的版本、唯一且符合標籤的附件和完整 digest。任一檢查失敗就保留內建下載資料。更新公鑰時同步調整 `site/app.js`。執行 `node --test scripts/test-release-security.mjs`。
+- Windows 正式版從嵌入資源讀取更新網址與公鑰。外部設定僅能明確停用。只有測試宿主以 `CaptoUpdateFixture=true` 編譯，僅替換 CI 內解壓的舊版模擬副本。正式套件保留原宿主。詳見 [Windows 發佈](windows-release.md)。
+- 新版本可以沿用相同的應用邏輯。發佈腳本檢查版本遞增、Tag 尚未建立、來源證明和雙平台簽章，固定目標 commit，不覆寫已發佈版本。舊 Worker 僅保留歷史原始碼及 Node 測試，已移除 Wrangler 套件依賴及部署命令。
+
 ## 0.1.16 雙平台發佈
 
 Windows 以實體顯示器範圍各保留一個 Bgr32 快照，在任何遮罩出現前完成取樣。所有 WPF 視窗以 Show 顯示，共用一次選取結果，從勝出螢幕座標換算裁剪。按下滑鼠後鎖定該螢幕。Windows runner 的 windows/Overlay.Tests 使用合成雙屏與 WPF 視窗，檢查負座標選取、影像內容與取消清理。
@@ -292,7 +299,7 @@ manifest 使用 PerMonitorV2、asInvoker。全螢幕／框選以游標所在螢�
 
 跨平台核心與更新測試可以在 macOS 執行；WPF native、IME、貼上、拖出和 Velopack 實際替換需在 Windows 執行。不能把靜態檢查、fixture 或 ZIP 產生當成原生驗收。完整證據與缺項在 `codex/evidence/windows/`。0.1.4起內建正式更新來源／公鑰；明確停用來源仍可編輯。正式 release manifest 信任公鑰與 Authenticode 為不同機制，hash 不構成發行者身分認證。
 
-### 正式更新服務（0.1.4）
+### 歷史更新服務（0.1.4，已停用）
 
 `ReleaseUpdateSettingsLoader`從嵌入資源讀取 `windows/config/release-update-settings.json` 與RSA公鑰；存在 `Data/update-settings.json` 時改為單一完整覆蓋，空source停用、無效內容fail-closed，保留localhost smoke。更新與手動下載用同一份解析结果。
 

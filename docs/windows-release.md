@@ -1,16 +1,22 @@
 # Windows portable 打包與更新
 
-## 0.1.17 GPUI（GitHub Releases）
+## 0.1.18 GPUI（GitHub Releases）
 
 Windows 更新來源與手動下載自 0.1.17 起改用 **GitHub Releases**（`https://github.com/cowsea2012/capto/releases/latest/download` 與 `https://github.com/cowsea2012/capto/releases/latest`）。`VerifiedSource` 支援安全 HTTPS 302 轉址（最多 5 跳、禁止降級至 HTTP 與攜帶憑證），並維持原本的 RSA-PSS／SHA-256 簽章驗證。
 
-Windows GitHub Actions 建置工作流程位於主倉庫 `.github/workflows/build-windows.yml`（手動 `workflow_dispatch` 觸發並指定 `version`）。單次產物 `capto-windows-x64-portable` 包含 Portable.zip、full.nupkg 及 releases.win.json。下載並核對後，於本機產生 manifest、RSA-PSS 簽署並透過 `scripts/release-github.py` 發佈至 GitHub Releases：
+手動啟動主倉庫 main 的 `.github/workflows/build-windows.yml` 並指定新版本。Windows runner 先測試正式包，再以獨立測試宿主模擬舊版升級。驗收成功後上傳 `capto-windows-x64-portable`。第二個隔離工作以 GitHub OIDC 為 ZIP、nupkg 和 feed 產生來源證明，不接觸正式私鑰。
+
+若建置和目前提交的 Git tree 完全相同，可用 `CAPTO_BUILD_COMMIT` 指定建置提交的完整 SHA，標籤亦會指向該提交。保持已審核的 checkout 乾淨，使用支援 `gh attestation verify --source-digest` 的 GitHub CLI。確定工作流程成功，在新目錄下載同次三個檔案。設定 VERSION、RUN_ID、CAPTO_WIN_RELEASE_KEY_FILE 後執行下列步驟。簽署與發佈均須通過來源倉庫、workflow、main、commit 和 GitHub 託管 runner 檢查。
 
 ```sh
-python3 windows/scripts/make-manifest.py <release_dir>
-windows/scripts/sign-manifest.sh <release_dir> "$HOME/.config/capto/release-signing/windows-release-private.pem"
-python3 scripts/release-github.py --version 0.1.17 --win-dir <release_dir> --mac-dir build/macos/releases/0.1.17 --execute
+dir="build/windows-gpui/$VERSION-$RUN_ID/releases"
+gh run download "$RUN_ID" -R cowsea2012/capto -n capto-windows-x64-portable -D "$dir"
+python3 windows/scripts/make-manifest.py "$dir"
+windows/scripts/sign-manifest.sh "$dir" "$CAPTO_WIN_RELEASE_KEY_FILE" "$VERSION"
+python3 scripts/release-github.py --version "$VERSION" --win-dir "$dir" --mac-dir "build/macos/releases/$VERSION"
 ```
+
+預演通過後，獲授權時才在最後一行加 `--execute`。雙平台共用 latest，故一起驗證及上傳。版本號要遞增，允許功能相同。以下為歷史流程，舊 R2 與 Worker 已停用。
 
 ## 2027-01-01 Windows 0.1.15 公開發佈
 

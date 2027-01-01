@@ -15,6 +15,7 @@ tools=$(sh scripts/fetch-sparkle-tools.sh)
 [[ ! -e "$out/Capto.app" ]] || { echo 'Choose a fresh staging directory.' >&2; exit 2; }
 CAPTO_EDITOR=gpui CAPTO_APP_OUTPUT="$out/Capto.app" ./scripts/build.sh release
 ditto -c -k --sequesterRsrc --keepParent "$out/Capto.app" "$archive"
+python3 scripts/release_security.py audit-mac "$archive"
 signature=$("$tools/bin/sign_update" --ed-key-file "$key" -p "$archive")
 "$tools/bin/sign_update" --ed-key-file "$key" --verify "$archive" "$signature"
 swift scripts/verify-macos-signature.swift "$archive" "$signature" Resources/UpdatePublicKey.txt
@@ -41,7 +42,7 @@ ET.SubElement(item,f'{{{ns}}}version').text=build
 ET.SubElement(item,f'{{{ns}}}shortVersionString').text=version
 ET.SubElement(item,f'{{{ns}}}minimumSystemVersion').text='14.0'
 ET.SubElement(item,f'{{{ns}}}hardwareRequirements').text='arm64'
-ET.SubElement(item,'description').text='改用 GitHub Releases 發佈與更新來源，延續 Rust＋GPUI 編輯器、Sparkle Ed25519 更新驗簽、過往工作縮圖、多行文字編輯、工具快捷鍵與區域錄影。Apple Development 簽署，尚未公證。'
+ET.SubElement(item,'description').text='移除發行檔內的本機開發路徑，強化下載與更新驗證。Apple Development 簽署，尚未公證。'
 ET.SubElement(item,'enclosure',{'url':f'{download_base}/{archive.name}','length':str(archive.stat().st_size),'type':'application/octet-stream',f'{{{ns}}}edSignature':signature})
 ET.indent(rss);ET.ElementTree(rss).write(out/'appcast.xml',encoding='utf-8',xml_declaration=True)
 metadata={'version':version,'build':build,'sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'bytes':archive.stat().st_size,'signature':signature,'publicKey':info['SUPublicEDKey']}

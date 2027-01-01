@@ -2,16 +2,18 @@
 """Verify signed macOS/Windows release assets and publish to GitHub Releases.
 
 Default mode is dry-run (verifies signatures, hashes, and URLs without uploading).
-Pass --execute to create or update the GitHub Release and upload assets.
+Pass --execute to create a new immutable GitHub Release and upload assets.
 """
 import argparse
+import base64
+import tempfile
+from release_security import audit_mac, check_release, revision, verify_provenance
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,9 +47,10 @@ def verify_mac(mac_dir: Path, repo: str, expected_version: str) -> tuple[list[Pa
     )
     tools = subprocess.check_output(["sh", str(ROOT / "scripts/fetch-sparkle-tools.sh")], text=True).strip()
     key = Path(os.environ.get("CAPTO_MAC_RELEASE_KEY_FILE", str(Path.home() / ".config/capto/release-signing/macos-ed25519-private.key")))
-    if key.is_file():
-        for extra in ([str(archive), data["signature"]], [str(appcast)]):
-            subprocess.run([str(Path(tools) / "bin/sign_update"), "--ed-key-file", str(key), "--verify", *extra], check=True)
+    if not key.is_file():
+        raise ValueError("Mac appcast verification key is required")
+    for extra in ([str(archive), data["signature"]], [str(appcast)]):
+        subprocess.run([str(Path(tools) / "bin/sign_update"), "--ed-key-file", str(key), "--verify", *extra], check=True)
     item = ET.parse(appcast).getroot().find("channel/item")
     enclosure = item.find("enclosure")
     expected_url = f"https://github.com/{repo}/releases/download/v{version}/{archive.name}"
@@ -91,6 +94,18 @@ def verify_win(win_dir: Path, expected_version: str) -> tuple[list[Path], dict]:
     return assets, metadata
 
 
+def sign_downloads(payload: bytes, private_key: Path, public_key: Path) -> str:
+    opts = ["-sigopt", "rsa_padding_mode:pss", "-sigopt", "rsa_pss_saltlen:digest"]
+    signature = subprocess.check_output(
+        ["openssl", "dgst", "-sha256", "-sign", str(private_key), *opts], input=payload)
+    with tempfile.NamedTemporaryFile() as sig:
+        sig.write(signature)
+        sig.flush()
+        subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(public_key),
+                        "-signature", sig.name, *opts], input=payload, check=True)
+    return base64.b64encode(signature).decode("ascii")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", required=True, help="Release version X.Y.Z (tag will be vX.Y.Z)")
@@ -102,24 +117,27 @@ def main() -> int:
     parser.add_argument("--execute", action="store_true", help="Actually publish to GitHub Releases")
     args = parser.parse_args()
 
-    if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
+    if not re.fullmatch(r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){2}", args.version):
         raise ValueError("Version must match X.Y.Z")
-    if not args.mac_dir and not args.win_dir:
-        raise ValueError("Provide at least --mac-dir or --win-dir")
+    if not args.mac_dir or not args.win_dir:
+        raise ValueError("Both platforms are required for the shared latest release")
+    commit = revision()
+    check_release(args.gh, args.repo, args.version)
+    verify_provenance(args.win_dir, args.version, commit, args.gh)
 
     tag = f"v{args.version}"
     assets: list[Path] = []
     summary_lines = [f"## Capto {args.version}", ""]
 
-    if args.mac_dir:
-        mac_assets, mac_meta = verify_mac(args.mac_dir.resolve(strict=True), args.repo, args.version)
-        assets.extend(mac_assets)
-        summary_lines.append(f"- **macOS (Apple Silicon)**: `Capto-mac-{args.version}-arm64.zip` (SHA-256: `{mac_meta['sha256']}`)")
-    if args.win_dir:
-        win_assets, win_meta = verify_win(args.win_dir.resolve(strict=True), args.version)
-        assets.extend(win_assets)
-        summary_lines.append(f"- **Windows (x64 Portable)**: `Capto-win-{args.version}-Portable.zip` (SHA-256: `{win_meta['portableSha256']}`)")
-
+    mac_assets, mac_meta = verify_mac(args.mac_dir.resolve(strict=True), args.repo, args.version)
+    audit_mac(mac_assets[0])
+    assets.extend(mac_assets)
+    summary_lines.append(f"- **macOS (Apple Silicon)**: `Capto-mac-{args.version}-arm64.zip` (SHA-256: `{mac_meta['sha256']}`)")
+    win_assets, win_meta = verify_win(args.win_dir.resolve(strict=True), args.version)
+    assets.extend(win_assets)
+    summary_lines.append(f"- **Windows (x64 Portable)**: `Capto-win-{args.version}-Portable.zip` (SHA-256: `{win_meta['portableSha256']}`)")
+    if args.notes and "capto-downloads-v1" in args.notes:
+        raise ValueError("Reserved release metadata marker")
     if args.notes:
         summary_lines.extend(["", args.notes])
     summary_lines.extend([
@@ -136,15 +154,14 @@ def main() -> int:
         print("DRY RUN: pass --execute to publish to GitHub Releases.")
         return 0
 
-    view = subprocess.run([args.gh, "release", "view", tag, "-R", args.repo], capture_output=True, text=True)
-    if view.returncode == 0:
-        subprocess.run([args.gh, "release", "upload", tag, "-R", args.repo, "--clobber", *[str(a) for a in assets]], check=True)
-        subprocess.run([args.gh, "release", "edit", tag, "-R", args.repo, "--notes", notes_body, "--latest"], check=True)
-    else:
-        subprocess.run(
-            [args.gh, "release", "create", tag, "-R", args.repo, "--title", f"Capto {args.version}", "--notes", notes_body, "--latest", *[str(a) for a in assets]],
-            check=True,
-        )
+    key = Path(os.environ.get("CAPTO_WIN_RELEASE_KEY_FILE", str(Path.home() / ".config/capto/release-signing/windows-release-private.pem")))
+    payload = f"capto-downloads-v1 {args.version} {mac_meta['sha256']} {win_meta['portableSha256']}".encode("ascii")
+    signature = sign_downloads(payload, key, WIN_PUBKEY)
+    notes_body += "\n\n<!-- capto-downloads-v1 " + signature + " -->"
+    subprocess.run(
+        [args.gh, "release", "create", tag, "-R", args.repo, "--target", commit, "--title", f"Capto {args.version}", "--notes", notes_body, "--latest", *[str(a) for a in assets]],
+        check=True,
+    )
     print(f"Published: https://github.com/{args.repo}/releases/tag/{tag}")
     return 0
 

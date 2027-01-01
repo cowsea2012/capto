@@ -28,7 +28,9 @@ if [[ "${CAPTO_EDITOR:-swift}" == gpui ]]; then
   [[ "$configuration" == release && "$(uname -m)" == arm64 ]] || exit 2
   export PATH="$HOME/.cargo/bin:$PATH"
   swift package resolve --only-use-versions-from-resolved-file
-  (cd prototype/gpui && cargo build --locked --release --features installed)
+  (cd prototype/gpui
+   export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/builder"
+   cargo build --locked --release --features installed)
   install -m 755 prototype/gpui/target/release/capto-lab "$app_path/Contents/MacOS/Capto"
   install -m 644 prototype/gpui/LICENSE-GPUI "$app_path/Contents/Resources/LICENSE-GPUI"
 else

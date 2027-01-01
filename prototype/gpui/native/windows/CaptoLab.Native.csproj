@@ -18,6 +18,9 @@
     <ApplicationIcon>../../../../windows/Resources/Capto.ico</ApplicationIcon>
     <DefineConstants>$(DefineConstants);CAPTO_INSTALLED</DefineConstants>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(CaptoUpdateFixture)'=='true'">
+    <DefineConstants>$(DefineConstants);CAPTO_UPDATE_FIXTURE</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../../windows/Capto.Update/Capto.Update.csproj" />
   </ItemGroup>

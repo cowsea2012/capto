@@ -21,10 +21,16 @@ sealed class Host
     bool checking;
     static UpdateCoordinator CreateUpdater(AppPaths paths)
     {
+#if CAPTO_UPDATE_FIXTURE
+        var fixture = ReleaseUpdateSettingsLoader.Parse(File.ReadAllText(Path.Combine(paths.Data, "update-settings.json")));
+        if (!fixture.Settings.LocalUnsignedTest) throw new InvalidDataException("CAPTO_FIXTURE_ONLY");
+        return new UpdateCoordinator(fixture.Settings, paths.Data);
+#else
         var asm = typeof(Host).Assembly;
         using var config = asm.GetManifestResourceStream("Capto.ReleaseUpdateSettings.json")!;
         using var key = asm.GetManifestResourceStream("Capto.ReleasePublicKey.pem")!;
         return new UpdateCoordinator(ReleaseUpdateSettingsLoader.Load(paths.Data,config,key).Settings,paths.Data);
+#endif
     }
     static void Launch(string[] args)
     {
@@ -114,7 +120,7 @@ sealed class Host
                 Velopack.VelopackApp.Build().SetAutoApplyOnStartup(false).Run();
                 using var client=CreateUpdater(AppPaths.Resolve());
                 var result=client.CheckAsync().GetAwaiter().GetResult();
-                Console.WriteLine($"R2 check: {result.Phase} {result.Version}");
+                Console.WriteLine($"Update check: {result.Phase} {result.Version}");
                 Environment.ExitCode=result.Phase switch {UpdatePhase.Idle=>0,UpdatePhase.Available=>2,_=>3};
             } catch(Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode=1; }
             return;

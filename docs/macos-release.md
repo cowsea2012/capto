@@ -1,14 +1,10 @@
 # Mac 更新與發布
 
-## 0.1.17／build 17（GitHub Releases）
+## 0.1.18／build 18（GitHub Releases）
 
 發佈版採用 Rust＋GPUI（Apple Silicon、macOS 14+），更新與下載改由 **GitHub Releases** 提供（`SUFeedURL`: `https://github.com/cowsea2012/capto/releases/latest/download/appcast.xml`）。預先依 `prototype/gpui/rust-toolchain.toml` 安裝 Rust。執行 `scripts/package-macos.sh` 會在新目錄建置正式 GPUI 編輯器、`libCaptoLab.dylib`、`Sparkle.framework` 及 Ed25519 簽署的 `appcast.xml`，再用 `scripts/release-github.py` 預演並發佈至 GitHub Releases。不要將本機已安裝的 App 直接上傳。
 
-```sh
-./scripts/package-macos.sh
-python3 scripts/release-github.py --version 0.1.17 --mac-dir build/macos/releases/0.1.17
-python3 scripts/release-github.py --version 0.1.17 --mac-dir build/macos/releases/0.1.17 --execute
-```
+正式建置會映射 Rust 與 Swift 本機路徑，清除橋接程式的連結除錯紀錄，簽署 ZIP 前逐檔檢查私有路徑。執行 `./scripts/package-macos.sh` 後，依 [雙平台發佈步驟](windows-release.md) 連同 Windows 成品預演及發佈。以下 R2 指令只保留歷史用途。
 
 ## 以前的 Swift 版本及簽署說明
 

@@ -1,6 +1,23 @@
 # Capto
 
-Mac（Apple Silicon）與 Windows（x64）均使用 Rust＋GPUI 0.1.17，支援經 GitHub Releases 簽章驗證的程式內更新。[公開下載（GitHub Releases）](https://github.com/cowsea2012/capto/releases/latest) · [操作說明](docs/user-guide.md) · [開發說明](docs/developer-guide.md) · [安全政策](SECURITY.md)
+**[Capto 官網 · capto.kenlao.net](https://capto.kenlao.net/)** · [下載最新版](https://github.com/cowsea2012/capto/releases/latest) · [使用說明](docs/user-guide.md) · [開發文件](docs/developer-guide.md) · [安全政策](SECURITY.md)
+
+Capto 是 macOS 和 Windows 的截圖、標註與區域錄影工具。截圖後可以直接畫箭頭、加文字、遮蔽敏感內容，再複製、拖出或匯出圖片。圖片、錄影和可編輯專案都留在本機。
+
+## 從官網下載
+
+到 [capto.kenlao.net](https://capto.kenlao.net/) 試用互動標註示範，或選擇對應平台的 ZIP。官網列出版本與 SHA-256，檔案由 GitHub Releases 提供。
+
+| 平台 | 系統需求 | 安裝方式 |
+| --- | --- | --- |
+| macOS | Apple Silicon、macOS 14 或以上 | 解壓後將 Capto.app 移至「應用程式」 |
+| Windows Portable | Windows 10 22H2 或 11、x64 | 完整解壓至可寫入的資料夾，執行最外層的 Capto.exe |
+
+開啟前請比對 ZIP 的 SHA-256 與官網相同版本的數值。macOS 可用 `shasum -a 256 檔名.zip`，Windows PowerShell 可用 `Get-FileHash 檔名.zip -Algorithm SHA256`。若數值不符，請勿執行。
+
+Mac 版使用 Apple Development 簽署，尚未公證。Windows 版尚無 Authenticode 簽章。兩平台的程式內更新分別使用 Sparkle Ed25519 和 RSA-PSS 簽署清單驗證更新檔。
+
+## 使用提示
 
 Windows 可在「擷取設定 → 全域十字速拍鍵」自訂 Ctrl+Shift+J 等組合。十字遮罩涵蓋各顯示器，單次框選限於起始螢幕。Ctrl+C 同時提供 PNG 與 Windows 點陣圖，選取標註時保留可編輯資料。
 
@@ -26,7 +43,7 @@ GPUI 正式版打包請參考 [macOS](docs/macos-release.md) 與 [Windows](docs/
 
 產出 `build/Capto.app`。run 沿用既有實例；修改後先正常退出再重啟。`./scripts/run.sh --smoke-fixture` 可在沒有既有實例時載入合成示範畫布。使用本機 Apple Development 憑證簽署，尚未 Apple 公證；建置前需正常結束同一輸出位置的 Capto。多個簽署身分時以 `CAPTO_SIGN_IDENTITY` 指定，詳見開發指南。
 
-Mac 0.1.5 之前且沒有更新入口的舊版需先手動安裝目前版一次，之後從「Capto → 檢查更新…」下載並安裝重啟。更新前保存文件快照；目前開啟的舊實例不會被建置或發布流程替換。打包、Ed25519 簽署與 R2 發布見 [Mac 發布指南](docs/macos-release.md)。
+Mac 0.1.5 之前且沒有更新入口的舊版需先手動安裝目前版一次，之後從「Capto → 檢查更新…」下載並安裝重啟。更新前保存文件快照；目前開啟的舊實例不會被建置或發布流程替換。打包、Ed25519 簽署與 GitHub Releases 發布見 [Mac 發布指南](docs/macos-release.md)。
 
 ## 已提供功能
 

@@ -80,12 +80,16 @@ try
         disabled.ManualDownloadUrl == null, "complete explicit disable override");
 
     File.WriteAllText(overridePath, "{\"sourceUrl\":\"http://127.0.0.1:5000\",\"localUnsignedTest\":true}");
-    var localhost = Load(releaseJson);
-    Pass(localhost.Settings.LocalUnsignedTest && localhost.Settings.SourceUrl == "http://127.0.0.1:5000" &&
-        localhost.ManualDownloadUrl == null, "localhost smoke override");
-
-    File.WriteAllText(overridePath, "{\"sourceUrl\":\"https://example.com\"}");
-    RejectSync(() => Load(releaseJson), "override cannot inherit release key");
+    void RejectLocal(string name)
+    {
+        try { Load(releaseJson); throw new Exception(name + " accepted"); }
+        catch (InvalidDataException) { checks++; }
+    }
+    RejectLocal("unsigned localhost in production");
+    File.WriteAllText(overridePath, JsonSerializer.Serialize(new {sourceUrl="https://example.com", publicKeyPem=key}));
+    RejectLocal("substituted public key");
+    File.WriteAllText(overridePath, JsonSerializer.Serialize(new {sourceUrl="", manualDownloadUrl="https://example.com"}));
+    RejectLocal("manual link substitution");
     File.WriteAllText(overridePath, "{\"sourceUrl\":false}");
     try { Load(releaseJson); throw new Exception("invalid type accepted"); }
     catch (InvalidDataException) { checks++; }

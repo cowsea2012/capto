@@ -137,6 +137,8 @@ with http.server.ThreadingHTTPServer(("127.0.0.1",0),Source) as server:
     subprocess.Popen([base/"Capto.exe"])
     first=wait_for(editor)
     prompt=wait_for(confirm)
+    # Restart into the unmodified production host with its embedded trust settings.
+    (data/"update-settings.json").unlink()
     assert user.PostMessageW(user.GetDlgItem(prompt[0],6),0xF5,0,0)
     second=wait_for(lambda h,p,*rest:p!=first[1] and editor(h,p,*rest),90)
     assert target_tag in metadata.read_bytes()

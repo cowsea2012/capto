@@ -66,7 +66,9 @@ def audit(directory, published=None):
         pe = struct.unpack_from("<I", exe, 0x3C)[0]
         require(exe[:2] == b"MZ" and exe[pe:pe+4] == b"PE\0\0" and
                 struct.unpack_from("<H", exe, pe+4)[0] == 0x8664, "App executable is not x64 PE")
-        dll_hash = hashlib.sha256(archive.read("current/Capto.dll")).hexdigest()
+        host = archive.read("current/Capto.dll")
+        require("CAPTO_FIXTURE_ONLY".encode("utf-16le") not in host, "Test host in production ZIP")
+        dll_hash = hashlib.sha256(host).hexdigest()
         if published:
             for name in ("Capto.dll", "Capto.Core.dll", "Capto.Update.dll"):
                 require(archive.read("current/" + name) == (published / name).read_bytes(),

@@ -19,50 +19,52 @@ const CAPTO_CONFIG = {
 };
 
 /* ---------- 0. Auto-sync Latest GitHub Release ---------- */
+// Pinned SPKI from windows/config/release-public-key.pem. GitHub supplies no trust keys.
+const CAPTO_PUBLIC_KEY = 'MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAynZJ61HpQ7JNk0Sa+9oKiQsPRMNQ8TP6FujVCPWWEMga8WNe/w7dZ5IoMwNl/tyEtrqoDeAl5gdkLTcteUaXhl5WI3rs789ar0sVkjewobigi3tWphvy2O99108x8hUJ9MD48EL0KPrKrh7GGTk2vBHqsxqwHQ39QFUL6zBJetneFJwVhKNrFyKuHAVi5CKsnEF+AUxJY6f4Mfsixf4aAVUAe3d+NdGP6hN0ofok8cCqSgPhYxuJLk3b5+2XVUAdbrePhntGs+i4oTFcHm4tyGJlejNqZVy6/wsDWurySvyOGh+UTWo5/QQ388C6aeF8um52AaH+BZhDdo8xyM/kgD7s16r2oJ9hDOzLLxmC8mYCANwMYsI1O99fISrr6QVHWIgMjav0YsOOGlkK6dZN0FK3GI0qQvEXb5vZm97b0jwwvOOC+6E+qzy43tP2v2np6Y5vSkGkIdJPOLmnI2r0p1EV7OJlXP7HbCOmOzmktejF/4dOfVH0i/0NGMzlpwgxAgMBAAE=';
+
+async function verifiedDownloads(release, publicKey = CAPTO_PUBLIC_KEY) {
+  if (release?.immutable !== true || release.draft || release.prerelease) return;
+  const match = /^v((?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8}))$/.exec(release.tag_name);
+  if (!match || !Array.isArray(release.assets) || typeof release.body !== 'string') return;
+  const version = match[1];
+  const parts = version.split('.').map(Number);
+  for (const platform of [CAPTO_CONFIG.macos, CAPTO_CONFIG.windows]) {
+    const current = platform.version.split('.').map(Number);
+    const changed = parts.findIndex((v, i) => v !== current[i]);
+    if (changed < 0 || parts[changed] < current[changed]) return;
+  }
+  const asset = (name) => {
+    const hits = release.assets.filter((a) => a?.name === name);
+    if (hits.length !== 1) return;
+    const url = CAPTO_CONFIG.allowedDownloadPrefix + 'v' + version + '/' + name;
+    if (hits[0].browser_download_url !== url || !/^sha256:[a-f0-9]{64}$/.test(hits[0].digest)) return;
+    return { version, url, sha256: hits[0].digest.slice(7) };
+  };
+  const macos = asset(`Capto-mac-${version}-arm64.zip`);
+  const windows = asset(`Capto-win-${version}-Portable.zip`);
+  const signature = /<!-- capto-downloads-v1 ([A-Za-z0-9+/]{512}) -->/.exec(release.body);
+  if (!macos || !windows || !signature) return;
+  const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey('spki', bytes(publicKey),
+    { name: 'RSA-PSS', hash: 'SHA-256' }, false, ['verify']);
+  const payload = new TextEncoder().encode(`capto-downloads-v1 ${version} ${macos.sha256} ${windows.sha256}`);
+  if (await crypto.subtle.verify({ name: 'RSA-PSS', saltLength: 32 }, key, bytes(signature[1]), payload)) {
+    return { macos, windows };
+  }
+}
+
 async function syncLatestGitHubRelease() {
   try {
     const res = await fetch(CAPTO_CONFIG.githubApiLatest, {
       headers: { Accept: 'application/vnd.github+json' },
     });
     if (!res.ok) return;
-    const release = await res.json();
-    const version = String(release?.tag_name || '').replace(/^v/, '');
-    if (!/^\d+\.\d+\.\d+$/.test(version)) return;
-
-    const assets = Array.isArray(release.assets) ? release.assets : [];
-    const body = typeof release.body === 'string' ? release.body : '';
-    const extractSha = (asset) => {
-      if (typeof asset?.digest === 'string' && /^sha256:[a-f0-9]{64}$/i.test(asset.digest)) {
-        return asset.digest.slice(7).toLowerCase();
-      }
-      if (!asset?.name) return null;
-      const escaped = asset.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const m = body.match(new RegExp(`${escaped}[\\s\\S]{0,80}?([a-f0-9]{64})`, 'i'));
-      return m ? m[1].toLowerCase() : null;
-    };
-
-    let updated = false;
-    const macAsset = assets.find((a) => /^Capto-mac-\d+\.\d+\.\d+-arm64\.zip$/.test(a?.name || ''));
-    if (macAsset?.browser_download_url?.startsWith(CAPTO_CONFIG.allowedDownloadPrefix)) {
-      CAPTO_CONFIG.macos.version = version;
-      CAPTO_CONFIG.macos.url = macAsset.browser_download_url;
-      const sha = extractSha(macAsset);
-      if (sha) CAPTO_CONFIG.macos.sha256 = sha;
-      updated = true;
-    }
-
-    const winAsset = assets.find((a) => /^Capto-win-\d+\.\d+\.\d+-Portable\.zip$/.test(a?.name || ''));
-    if (winAsset?.browser_download_url?.startsWith(CAPTO_CONFIG.allowedDownloadPrefix)) {
-      CAPTO_CONFIG.windows.version = version;
-      CAPTO_CONFIG.windows.url = winAsset.browser_download_url;
-      const sha = extractSha(winAsset);
-      if (sha) CAPTO_CONFIG.windows.sha256 = sha;
-      updated = true;
-    }
-
-    if (updated) applyConfigAndOS();
+    const downloads = await verifiedDownloads(await res.json());
+    if (!downloads) return;
+    Object.assign(CAPTO_CONFIG, downloads);
+    applyConfigAndOS();
   } catch {
-    // Offline or API rate-limited: silently keep built-in CAPTO_CONFIG fallback.
+    // Keep the complete built-in pair on network or verification failure.
   }
 }
 
