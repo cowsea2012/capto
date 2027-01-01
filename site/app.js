@@ -1,9 +1,11 @@
 /**
  * Capto Official Static Site
- * 集中管理版本資訊與 GitHub 連結，方便直接部署於 Cloudflare Pages 或與 Worker 整合。
+ * 預設內建最新穩定版資訊，載入時亦自動查詢 GitHub Releases API 同步最新版本、下載連結與 SHA-256。
  */
 const CAPTO_CONFIG = {
   githubRepo: 'https://github.com/cowsea2012/capto',
+  githubApiLatest: 'https://api.github.com/repos/cowsea2012/capto/releases/latest',
+  allowedDownloadPrefix: 'https://github.com/cowsea2012/capto/releases/download/',
   macos: {
     version: '0.1.17',
     url: 'https://github.com/cowsea2012/capto/releases/download/v0.1.17/Capto-mac-0.1.17-arm64.zip',
@@ -15,6 +17,54 @@ const CAPTO_CONFIG = {
     sha256: 'bd51e4abd37fcd70f9ac26ba52a2a57b161c67f91bc272168aade756ac46310c',
   },
 };
+
+/* ---------- 0. Auto-sync Latest GitHub Release ---------- */
+async function syncLatestGitHubRelease() {
+  try {
+    const res = await fetch(CAPTO_CONFIG.githubApiLatest, {
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (!res.ok) return;
+    const release = await res.json();
+    const version = String(release?.tag_name || '').replace(/^v/, '');
+    if (!/^\d+\.\d+\.\d+$/.test(version)) return;
+
+    const assets = Array.isArray(release.assets) ? release.assets : [];
+    const body = typeof release.body === 'string' ? release.body : '';
+    const extractSha = (asset) => {
+      if (typeof asset?.digest === 'string' && /^sha256:[a-f0-9]{64}$/i.test(asset.digest)) {
+        return asset.digest.slice(7).toLowerCase();
+      }
+      if (!asset?.name) return null;
+      const escaped = asset.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const m = body.match(new RegExp(`${escaped}[\\s\\S]{0,80}?([a-f0-9]{64})`, 'i'));
+      return m ? m[1].toLowerCase() : null;
+    };
+
+    let updated = false;
+    const macAsset = assets.find((a) => /^Capto-mac-\d+\.\d+\.\d+-arm64\.zip$/.test(a?.name || ''));
+    if (macAsset?.browser_download_url?.startsWith(CAPTO_CONFIG.allowedDownloadPrefix)) {
+      CAPTO_CONFIG.macos.version = version;
+      CAPTO_CONFIG.macos.url = macAsset.browser_download_url;
+      const sha = extractSha(macAsset);
+      if (sha) CAPTO_CONFIG.macos.sha256 = sha;
+      updated = true;
+    }
+
+    const winAsset = assets.find((a) => /^Capto-win-\d+\.\d+\.\d+-Portable\.zip$/.test(a?.name || ''));
+    if (winAsset?.browser_download_url?.startsWith(CAPTO_CONFIG.allowedDownloadPrefix)) {
+      CAPTO_CONFIG.windows.version = version;
+      CAPTO_CONFIG.windows.url = winAsset.browser_download_url;
+      const sha = extractSha(winAsset);
+      if (sha) CAPTO_CONFIG.windows.sha256 = sha;
+      updated = true;
+    }
+
+    if (updated) applyConfigAndOS();
+  } catch {
+    // Offline or API rate-limited: silently keep built-in CAPTO_CONFIG fallback.
+  }
+}
 
 /* ---------- 1. Metadata & OS Detection ---------- */
 function applyConfigAndOS() {
@@ -754,6 +804,7 @@ function setupWorkbench() {
 }
 
 applyConfigAndOS();
+syncLatestGitHubRelease();
 setupTheme();
 setupShaCopy();
 setupWorkbench();

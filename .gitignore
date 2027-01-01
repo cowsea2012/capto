@@ -48,6 +48,7 @@ wrangler.local.jsonc
 wrangler.local.toml
 
 # Local-only notes, handoff records, captures, diagnostics and user projects
+/RELEASE-INTERNAL.md
 /codex/
 /.codex/
 /.claude/
