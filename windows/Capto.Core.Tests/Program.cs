@@ -45,6 +45,7 @@ var tests=new (string,Action)[] {
     ("staged hotkey conflict keeps old registration",StagedHotkeyRegistration),
     ("startup diagnostics preserve failure and tolerate unavailable disk",StartupLogging),
     ("reopen cancels recording selection, never starts encoder",ReopenSelection),
+    ("recording controls stay outside physical recording bounds",OutsideRecording),
     ("recording controls survive encoder failure and delayed start",RecordingControls),
     ("region drag completes on release without move/button-state dependency",RegionRelease),
     ("UI scale defaults, roundtrip and invalid value preserve other preferences",UiScalePreferences)
@@ -402,7 +403,7 @@ static void ReopenSelection()
     var token = visibility.Begin(true, true);
     visibility.Reopen();
     Check(token.IsCancellationRequested && shown.SequenceEqual([VisibilityMode.Hide, VisibilityMode.Restore]));
-    try { visibility.BeforeEncoderStart(true); throw new Exception("accepted cancelled selection"); }
+    try { visibility.BeforeEncoderStart(); throw new Exception("accepted cancelled selection"); }
     catch (OperationCanceledException) { }
     visibility.Finish();
     shown.Clear();
@@ -415,14 +416,27 @@ static void RecordingControls()
     var shown = new List<VisibilityMode>();
     var visibility = new CaptureVisibility(shown.Add);
     var token = visibility.Begin(true, true);
-    visibility.BeforeEncoderStart(true);
-    Check(shown.Last() == VisibilityMode.ShowWithoutActivation);
+    visibility.BeforeEncoderStart();
+    Check(shown.Last() == VisibilityMode.Minimize);
     visibility.Reopen();
     Check(!token.IsCancellationRequested && shown.Last()==VisibilityMode.Restore);
     visibility.Finish();
     visibility.Begin(false, true);
-    visibility.BeforeEncoderStart(false);
+    visibility.BeforeEncoderStart();
     Check(shown.Last() == VisibilityMode.Minimize);
     visibility.Finish();
     Check(shown.Last() == VisibilityMode.ShowWithoutActivation);
+}
+
+static void OutsideRecording()
+{
+    var screen=new System.Drawing.Rectangle(-1920,-300,1920,1080);
+    var size=new System.Drawing.Size(264,60);
+    foreach(var area in new[] { new System.Drawing.Rectangle(-1920,-300,1920,400),
+        new System.Drawing.Rectangle(-650,-300,650,1080),new System.Drawing.Rectangle(-1900,0,1880,780) }) {
+        var result=RecordingPlacement.Find(area,screen,size);
+        Check(result is {} r && screen.Contains(r) && !r.IntersectsWith(area));
+    }
+    Check(RecordingPlacement.Find(screen,screen,size)==null);
+    Check(RecordingPlacement.Find(screen,new(0,0,1280,720),size) is {} external && !external.IntersectsWith(screen));
 }

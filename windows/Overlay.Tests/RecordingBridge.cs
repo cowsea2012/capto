@@ -47,6 +47,7 @@ static class RecordingBridge
             return picker!=0 && pid==child.Id && IsWindowVisible(picker);
         }
         try {
+            await Expect("version");
             await Expect("ready");
             for(int attempt=0;attempt<2;attempt++) {
                 await child.StandardInput.WriteLineAsync("{\"action\":\"record\"}");

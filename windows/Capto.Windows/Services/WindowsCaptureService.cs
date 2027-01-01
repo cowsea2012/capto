@@ -21,6 +21,7 @@ public interface ICaptureService
 /// <summary>Physical-pixel Win32 capture, with one-monitor region semantics matching macOS.</summary>
 public sealed class WindowsCaptureService : ICaptureService
 {
+    public static bool Chinese { get; set; } = true;
     bool busy;
     Task<byte[]>? pendingWindowCapture;
     public async Task<byte[]?> CaptureAsync(CaptureMode mode, Window owner, CancellationToken ct = default)
@@ -206,9 +207,9 @@ public sealed class WindowsCaptureService : ICaptureService
         public nint Selected => (list.SelectedItem as WindowEntry)?.Handle ?? 0;
         public WindowPicker(Window owner)
         {
-            Owner = owner; Title = "選擇視窗速拍"; Width = 480; Height = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            Owner = owner; Title = Chinese?"選擇視窗速拍":"Select window"; Width = 480; Height = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner;
             var panel = new DockPanel { Margin = new Thickness(16) };
-            var button = new Button { Content = "擷取選取視窗", Padding = new Thickness(14, 8, 14, 8), Margin = new Thickness(0, 12, 0, 0) };
+            var button = new Button { Content = Chinese?"擷取選取視窗":"Capture selected window", Padding = new Thickness(14, 8, 14, 8), Margin = new Thickness(0, 12, 0, 0) };
             button.Click += (_, _) => { if (Selected != 0) DialogResult = true; };
             DockPanel.SetDock(button, Dock.Bottom); panel.Children.Add(button); panel.Children.Add(list); Content = panel;
             Native.EnumWindows((hwnd, _) =>
@@ -316,7 +317,7 @@ public sealed class WindowsCaptureService : ICaptureService
             dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(95, 0, 0, 0)), null, new Rect(0, 0, ActualWidth, ActualHeight));
             if (recording && Selection == null)
             {
-                var hint = new FormattedText("拖曳框選錄影區域    ·    Esc 或右鍵取消", System.Globalization.CultureInfo.CurrentCulture,
+                var hint = new FormattedText(Chinese?"拖曳框選錄影區域    ·    Esc 或右鍵取消":"Drag to record an area    ·    Esc or right-click to cancel", System.Globalization.CultureInfo.CurrentCulture,
                     FlowDirection.LeftToRight, new Typeface("Microsoft JhengHei UI"), 15, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
                 var x = Math.Max(12, (ActualWidth - hint.Width) / 2);
                 dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(32,35,40)), null, new Rect(x-12,14,hint.Width+24,hint.Height+16),8,8);
@@ -328,7 +329,7 @@ public sealed class WindowsCaptureService : ICaptureService
                 dc.PushClip(new RectangleGeometry(region)); dc.DrawImage(image, new Rect(0, 0, ActualWidth, ActualHeight)); dc.Pop();
                 dc.DrawRectangle(null, new Pen(Brushes.White, 1), region);
                 int Dimension(double value) => recording ? (int)value & ~1 : (int)Math.Round(value);
-                var text = new FormattedText($"{Dimension(physical.Width)} × {Dimension(physical.Height)}  •  Esc 取消", System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                var text = new FormattedText($"{Dimension(physical.Width)} × {Dimension(physical.Height)}  •  Esc {(Chinese?"取消":"to cancel")}", System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
                     new Typeface("Microsoft JhengHei UI"), 14, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
                 var position = new System.Windows.Point(Math.Clamp(region.Left, 0, Math.Max(0, ActualWidth - text.Width - 12)), Math.Clamp(region.Bottom + 8, 0, Math.Max(0, ActualHeight - text.Height - 10)));
                 dc.DrawRectangle(Brushes.Black, null, new Rect(position.X - 4, position.Y - 2, text.Width + 8, text.Height + 4)); dc.DrawText(text, position);

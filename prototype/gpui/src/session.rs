@@ -6,6 +6,8 @@ use std::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum NativeAction {
+    Buttons(u8),
+    Language,
     Shot(&'static str, bool),
     Record,
     Stop,
@@ -13,6 +15,9 @@ pub enum NativeAction {
     Shadow,
     Folder,
     ResetFolder,
+    ExportFolder,
+    ResetExport,
+    About,
     Bind(usize),
     #[cfg(windows)]
     BindTool,
@@ -59,8 +64,14 @@ impl State {
 }
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Preferences {
+    #[serde(default)]
+    pub chinese: bool,
+    #[serde(default)]
+    pub button_size: u8,
     pub keys: [String; 2],
     pub folder: Option<PathBuf>,
+    #[serde(default)]
+    pub export_folder: Option<PathBuf>,
     pub no_shadow: bool,
     #[serde(default)]
     pub hide_shortcuts: bool,
@@ -105,15 +116,24 @@ impl Preferences {
         }
         s.is_empty() || (s.len() == 1 && s.as_bytes()[0].is_ascii_uppercase())
     }
+    fn destination(&self, action: &str) -> Option<PathBuf> {
+        let folder = match action {
+            "record" => &self.folder,
+            "export" => &self.export_folder,
+            _ => return None,
+        };
+        folder.clone().or_else(dirs::download_dir)
+    }
     fn valid(&self) -> bool {
         self.keys.iter().all(|k| Self::key_valid(k))
             && (self.keys[0].is_empty() || self.keys[0] != self.keys[1])
+            && self.export_folder.as_ref().is_none_or(|d| d.is_absolute())
             && self.folder.as_ref().is_none_or(|d| d.is_absolute())
     }
     fn path() -> Option<PathBuf> {
         Some(store::root().ok()?.parent()?.join("capture.json"))
     }
-    fn load() -> Self {
+    pub(super) fn load() -> Self {
         Self::path()
             .and_then(|p| std::fs::read(p).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
@@ -131,6 +151,7 @@ impl Preferences {
 pub struct Session {
     pub(super) bridge: Option<Bridge>,
     pub ready: bool,
+    pub version: String,
     installing: bool,
     pub state: State,
     pub prefs: Preferences,
@@ -146,6 +167,13 @@ pub struct Session {
     pub drag_start: Option<Point<Pixels>>,
 }
 impl Session {
+    pub(super) fn with_preferences(prefs: Preferences) -> Self {
+        Self {
+            prefs,
+            ..Default::default()
+        }
+    }
+
     pub(super) fn send(&mut self, action: &str) -> bool {
         self.send_export(action, None)
     }
@@ -156,12 +184,13 @@ impl Session {
     ) -> bool {
         let keys = self.pending.as_ref().unwrap_or(&self.prefs.keys);
         let cmd = Command {
+            chinese: crate::chinese(),
             action,
             export,
             audio: self.audio,
             shadows: !self.prefs.no_shadow,
             drag_path: None,
-            directory: self.prefs.folder.clone().or_else(dirs::download_dir),
+            directory: self.prefs.destination(action),
             capture_key: &keys[0],
             stop_key: &keys[1],
             hide_shortcuts: self.prefs.hide_shortcuts,
@@ -175,7 +204,6 @@ impl Session {
 impl Lab {
     pub fn attach(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let (tx, rx) = async_channel::unbounded();
-        self.session.prefs = Preferences::load();
         match Bridge::attach(w, tx) {
             Ok(bridge) => self.session.bridge = Some(bridge),
             Err(e) => {
@@ -185,6 +213,7 @@ impl Lab {
                 return;
             }
         }
+        self.session.send("language");
         cx.spawn_in(w, async move |this, cx| {
             while let Ok(event) = rx.recv().await {
                 if this
@@ -203,6 +232,7 @@ impl Lab {
             return;
         };
         let command = Command {
+            chinese: crate::chinese(),
             action: "drag",
             export: None,
             drag_path: Some(path),
@@ -353,6 +383,60 @@ impl Lab {
             }
             return;
         }
+        if action == About {
+            if self.busy || self.session.running() {
+                return;
+            }
+            let platform = if cfg!(windows) {
+                "Windows · x64"
+            } else {
+                "macOS · Apple Silicon"
+            };
+            let detail = format!(
+                "{} {}\n{}    {}\n{}    GitHub Releases\n\n{}\ncapto.kenlao.net",
+                tr!("view.version"),
+                self.session.version,
+                tr!("view.platform"),
+                platform,
+                tr!("view.updates"),
+                tr!("view.local_processing")
+            );
+            let answer = w.prompt(
+                PromptLevel::Info,
+                tr!("view.about"),
+                Some(&detail),
+                &[tr!("view.close"), tr!("view.site"), "GitHub"],
+                cx,
+            );
+            cx.spawn(async move |_, cx| {
+                if let Ok(index) = answer.await {
+                    let url = match index {
+                        1 => "https://capto.kenlao.net/",
+                        2 => "https://github.com/cowsea2012/capto",
+                        _ => return,
+                    };
+                    cx.update(|cx| cx.open_url(url));
+                }
+            })
+            .detach();
+            return;
+        }
+        if matches!(action, Language | Buttons(_)) {
+            if self.session.running() || self.busy || self.drag.is_some() {
+                return;
+            }
+            if let Buttons(size) = action {
+                self.session.prefs.button_size = size.min(2);
+                self.note(tr!("view.buttons_changed"));
+            } else {
+                self.session.prefs.chinese = !self.session.prefs.chinese;
+                set_chinese(self.session.prefs.chinese);
+                self.session.send("language");
+                self.note(tr!("view.language_changed"));
+            }
+            self.persist_settings();
+            return;
+        }
         if !self.session.ready {
             self.note(tr!("session.unavailable"));
             return;
@@ -413,18 +497,31 @@ impl Lab {
                 self.note(tr!("session.shadow_changed"));
                 self.persist_settings()
             }
+            ResetExport => {
+                self.session.prefs.export_folder = None;
+                self.note(tr!("session.export_reset"));
+                self.persist_settings()
+            }
             ResetFolder => {
                 self.session.prefs.folder = None;
                 self.note(tr!("session.default_folder"));
                 self.persist_settings()
             }
-            Folder => {
+            Folder | ExportFolder => {
+                let exporting = action == ExportFolder;
                 self.busy = true;
                 let rx = cx.prompt_for_paths(PathPromptOptions {
                     files: false,
                     directories: true,
                     multiple: false,
-                    prompt: Some(tr!("session.choose_folder").into()),
+                    prompt: Some(
+                        if exporting {
+                            tr!("session.choose_export")
+                        } else {
+                            tr!("session.choose_folder")
+                        }
+                        .into(),
+                    ),
                 });
                 cx.spawn(async move |this, cx| {
                     let result = rx.await;
@@ -432,8 +529,13 @@ impl Lab {
                         lab.busy = false;
                         match result {
                             Ok(Ok(Some(paths))) if paths.len() == 1 && paths[0].is_dir() => {
-                                lab.session.prefs.folder = Some(paths[0].clone());
-                                lab.note(tr!("session.folder_changed"));
+                                if exporting {
+                                    lab.session.prefs.export_folder = Some(paths[0].clone());
+                                    lab.note(tr!("session.export_changed"));
+                                } else {
+                                    lab.session.prefs.folder = Some(paths[0].clone());
+                                    lab.note(tr!("session.folder_changed"));
+                                }
                                 lab.persist_settings()
                             }
                             Ok(Ok(None)) => {}
@@ -514,12 +616,10 @@ impl Lab {
     fn native_event(&mut self, Event(kind, data): Event, w: &mut Window, cx: &mut Context<Self>) {
         use NativeAction::*;
         #[cfg(windows)]
-        if matches!(
-            kind.as_str(),
-            "saved" | "cancel" | "error" | "denied" | "offline"
-        ) && let Some(bridge) = self.session.bridge.as_mut()
+        if kind == "offline"
+            && let Some(bridge) = self.session.bridge.as_ref()
         {
-            bridge.end_capture(kind == "offline");
+            bridge.restore_editor();
         }
         let value = || String::from_utf8_lossy(&data);
         cx.notify();
@@ -597,6 +697,7 @@ impl Lab {
                 self.note(tr!("session.update_aborted"));
             }
             "updateExit" if self.session.installing => cx.quit(),
+            "version" => self.session.version = value().into_owned(),
             "ready" => {
                 self.session.ready = true;
                 #[cfg(target_os = "macos")]
@@ -647,6 +748,7 @@ impl Lab {
                 }
             }
             "request" => match value().as_ref() {
+                "about" => self.capture_action(About, w, cx),
                 "export" => self.run(Cmd::ExportCurrent, w, cx),
                 "copyResult" => self.run(Cmd::Copy, w, cx),
                 "pasteBase" => self.run(Cmd::PasteImage, w, cx),
@@ -770,7 +872,7 @@ impl Lab {
                 self.session.send("show");
                 if kind == "denied" {
                     self.session.denied = true;
-                    self.note(format!(tr!("session.allow_capture"), crate::APP_NAME));
+                    self.note(tr_format!("session.allow_capture", crate::APP_NAME));
                 } else {
                     self.note(tr!("session.failed_kept"));
                     let _alert = w.prompt(
@@ -851,6 +953,38 @@ mod tests {
         assert!(!Preferences::key_valid("Ctrl+Shift+F12"));
     }
     #[test]
+    fn legacy_preferences_default_to_small_english_controls() {
+        let mut prefs: Preferences =
+            serde_json::from_str(r#"{"keys":["A","B"],"no_shadow":true,"hide_shortcuts":true}"#)
+                .unwrap();
+        assert!(!prefs.chinese && prefs.button_size == 0);
+        prefs.chinese = true;
+        prefs.button_size = 2;
+        let loaded: Preferences =
+            serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert!(
+            loaded.chinese && loaded.button_size == 2 && loaded.hide_shortcuts && loaded.no_shadow
+        );
+        assert_eq!(loaded.keys, ["A", "B"]);
+    }
+    #[test]
+    fn recording_and_image_destinations_are_independent() {
+        let root = std::env::temp_dir();
+        let prefs = Preferences {
+            folder: Some(root.join("videos")),
+            export_folder: Some(root.join("images")),
+            ..Default::default()
+        };
+        let mut saved: Preferences =
+            serde_json::from_slice(&serde_json::to_vec(&prefs).unwrap()).unwrap();
+        assert_eq!(saved.destination("export"), prefs.export_folder);
+        assert_eq!(saved.destination("record"), prefs.folder);
+        saved.export_folder = None;
+        assert_eq!(saved.destination("export"), dirs::download_dir());
+        assert_eq!(saved.destination("record"), prefs.folder);
+        assert_eq!(saved.destination("drag"), None);
+    }
+    #[test]
     fn key_validation_and_wire_contract() {
         let mut config = Preferences::default();
         for (a, b, ok) in [
@@ -864,6 +998,7 @@ mod tests {
             assert_eq!(config.valid(), ok)
         }
         let cmd = Command {
+            chinese: crate::chinese(),
             action: "record",
             audio: false,
             shadows: true,

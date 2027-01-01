@@ -10,7 +10,7 @@ using Forms = System.Windows.Forms;
 using Drawing = System.Drawing;
 
 record ExportOptions(bool jpeg, double quality, double[] background, string? path);
-record Command(string action, bool audio, bool shadows, string? directory, string captureKey, string stopKey, string? dragPath, ExportOptions? export, bool editorExcluded = false);
+record Command(string action, bool audio, bool shadows, string? directory, string captureKey, string stopKey, string? dragPath, ExportOptions? export, bool chinese = false);
 
 // Only the parent process owns the editor. Pipe messages never need an on-disk screenshot.
 sealed class Host
@@ -66,7 +66,7 @@ sealed class Host
         try {
             var paths = AppPaths.Resolve();
             if (!File.Exists(Path.Combine(paths.Root,"Update.exe"))) {
-                if (manual) MessageBox.Show("此版本未安裝可攜版更新器。",Name);
+                if (manual) MessageBox.Show(T("Portable updater not installed.","此版本未安裝可攜版更新器。"),Name);
                 return;
             }
             updates ??= CreateUpdater(paths);
@@ -76,16 +76,16 @@ sealed class Host
             if (closing) return;
             if (result.Phase == UpdatePhase.Available) {
                 if (!manual && (!IsWindowVisible(editor) || busy || movie!=null)) {
-                    tray.ShowBalloonTip(4000,Name,$"版本 {result.Version} 可用，請從通知區選擇「檢查或繼續更新」。",Forms.ToolTipIcon.Info);
+                    tray.ShowBalloonTip(4000,Name,T($"Capto {result.Version} is available. Select Check or resume update.",$"版本 {result.Version} 可用，請從通知區選擇「檢查或繼續更新」。"),Forms.ToolTipIcon.Info);
                     return;
                 }
-                if (MessageBox.Show($"下載並安裝 Capto {result.Version}？",Name,MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+                if (MessageBox.Show(T($"Download and install Capto {result.Version}?",$"下載並安裝 Capto {result.Version}？"),Name,MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
                 result = await updates.DownloadAsync();
                 TraceUpdate($"download={result.Phase}");
                 if (result.Phase == UpdatePhase.Ready) { Emit("prepareUpdate"); return; }
                 manual = true;
             }
-            if (manual) MessageBox.Show(result.Error ?? (result.Phase == UpdatePhase.Idle ? "已是最新版本" : "目前無法更新"),Name);
+            if (manual) MessageBox.Show(result.Error ?? (result.Phase == UpdatePhase.Idle ? T("You’re up to date","已是最新版本") : T("Update unavailable","目前無法更新")),Name);
         } catch (Exception e) {
             TraceUpdate(e.ToString());
             if (manual) MessageBox.Show(e.Message,Name);
@@ -105,6 +105,9 @@ sealed class Host
     GlobalHotkeys? keys;
     string[] letters = ["", ""];
     Movie? movie;
+    RecordingControls? controls;
+    bool chinese;
+    string T(string english, string traditional) => chinese ? traditional : english;
     readonly CaptureVisibility visibility;
     bool busy, closing;
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(nint hwnd, int cmd);
@@ -177,16 +180,15 @@ sealed class Host
         var old = tray.ContextMenuStrip;
         var menu = new Forms.ContextMenuStrip();
         void Add(string name,string action) => menu.Items.Add(name,null,(_,_)=>Emit("request",action));
-        menu.Items.Add("開啟 " + Name, null, (_,_) => visibility.Reopen());
-        if (active) menu.Items.Add("停止錄影", null, (_,_) => StopRecording());
-        else {
-            Add("框選並複製", "region");
-            Add("全螢幕並複製", "display");
-            Add("視窗並複製", "window");
-            Add("區域錄影", "record");
+        menu.Items.Add(T("Open ","開啟 ") + Name, null, (_,_) => visibility.Reopen());
+        if (!active) {
+            Add(T("Copy region","框選並複製"), "region");
+            Add(T("Copy screen","全螢幕並複製"), "display");
+            Add(T("Copy window","視窗並複製"), "window");
+            Add(T("Record area","區域錄影"), "record");
         }
 #if CAPTO_INSTALLED
-        var login = new Forms.ToolStripMenuItem("登入時啟動");
+        var login = new Forms.ToolStripMenuItem(T("Launch at login","登入時啟動"));
         menu.Opening += (_,_) => {
             try { login.Checked=LaunchAtLogin.IsApplied(AppPaths.Resolve()); }
             catch { login.Enabled=false; }
@@ -196,11 +198,12 @@ sealed class Host
             catch (Exception e) { MessageBox.Show(e.Message,Name); }
         };
         menu.Items.Add(login);
-        menu.Items.Add("檢查或繼續更新…",null,async (_,_)=>await Check(true));
+        menu.Items.Add(T("Check or resume update…","檢查或繼續更新…"),null,async (_,_)=>await Check(true));
 #endif
-        Add("結束 " + Name, "quit");
-        tray.Text = active ? Name + " · 錄影中" : Name;
-        tray.Icon = active ? Drawing.SystemIcons.Error : appIcon;
+        Add(T("About Capto","關於 Capto"),"about");
+        Add(T("Quit ","結束 ") + Name, "quit");
+        tray.Text = active ? Name + T(" · Recording"," · 錄影中") : Name;
+        tray.Icon = appIcon;
         tray.ContextMenuStrip = menu;
         old?.Dispose();
     }
@@ -214,6 +217,8 @@ sealed class Host
             Menu(false);
             tray.DoubleClick += (_,_) => visibility.Reopen();
             tray.Visible = true;
+            var version=typeof(Host).Assembly.GetName().Version;
+            Emit("version",version?.ToString(3) ?? Name);
             Emit("ready");
 #if CAPTO_INSTALLED
             app.Exit += (_,_) => updates?.Dispose();
@@ -240,7 +245,7 @@ sealed class Host
     {
         if (movie is not { } active) return;
         try {
-            if (active.Stop()) Emit("stopping");
+            if (active.Stop()) { controls?.Saving(); Emit("stopping"); }
         } catch (Exception e) {
             visibility.Reopen();
             Emit("stopFailed", e.Message);
@@ -280,13 +285,15 @@ sealed class Host
                     try {
                         if(cmd.export is not {} options) throw new InvalidDataException();
                         if(options.jpeg) {
-                            using var panel=new JpegOptions(options);
+                            using var panel=new JpegOptions(options,chinese);
                             if(panel.ShowDialog(new EditorOwner(editor))!=Forms.DialogResult.OK) { Emit("exportCancel"); return; }
                             options=panel.Result;
                         }
                         var ext=options.jpeg?"jpg":"png";
                         using var save=new Forms.SaveFileDialog {
-                            Title="匯出圖片", DefaultExt=ext, AddExtension=true, OverwritePrompt=true,
+                            Title=T("Export image","匯出圖片"), DefaultExt=ext, AddExtension=true, OverwritePrompt=true,
+                            InitialDirectory=cmd.directory ?? Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+                            RestoreDirectory=true,
                             Filter=options.jpeg?"JPEG|*.jpg;*.jpeg":"PNG|*.png",
                             FileName=$"Capto_{DateTime.Now:yyyy_MM_dd_HH_mm_ss}.{ext}"
                         };
@@ -295,6 +302,11 @@ sealed class Host
                         if(!(options.jpeg ? suffix is ".jpg" or ".jpeg" : suffix==".png")) throw new IOException("請使用選定格式的副檔名");
                         Emit("exportReady",JsonSerializer.Serialize(options with {path=save.FileName}));
                     } catch(Exception e) { Emit("exportFailed"); MessageBox.Show(e.Message,Name); }
+                    return;
+                case "language":
+                    chinese=cmd.chinese;
+                    WindowsCaptureService.Chinese=chinese;
+                    Menu(movie!=null);
                     return;
                 case "show": visibility.Reopen(); return;
                 case "hide": ShowWindowAsync(editor,0); return;
@@ -331,8 +343,11 @@ sealed class Host
                 if (selected is not { } region) { Emit("cancel"); return; }
                 await Task.Delay(180, selection);
                 if (closing) return;
-                // Excluded editor shows controls immediately. Otherwise keep a taskbar button.
-                visibility.BeforeEncoderStart(cmd.editorExcluded);
+                controls = new RecordingControls(chinese,StopRecording);
+                if (!controls.Prepare(region.Device,region.Area,letters[1])) { Emit("cancel");return; }
+                await Task.Delay(160,selection);
+                if (closing) return;
+                visibility.BeforeEncoderStart();
                 Emit("starting");
                 var recording = new Movie(region.Device,region.Area,cmd.directory,cmd.audio);
                 movie=recording;
@@ -340,8 +355,9 @@ sealed class Host
                 try {
                     recording.Start((kind,data)=>app.Dispatcher.BeginInvoke(() => {
                         if (movie != recording) return;
-                        if (kind=="started") { Emit(kind); return; }
+                        if (kind=="started") { controls?.Started(); Emit(kind); return; }
                         movie=null;
+                        controls?.Dispose();controls=null;
                         visibility.Finish();
                         Menu(false);
                         try { recording.Dispose(); }
@@ -360,7 +376,7 @@ sealed class Host
         finally {
             if (ownsCapture) {
                 busy=false;
-                if (movie==null) visibility.Finish();
+                if (movie==null) { controls?.Dispose(); controls=null; visibility.Finish(); }
             }
         }
     }
@@ -377,8 +393,8 @@ sealed class JpegOptions : Forms.Form
             return new(true,(double)quality.Value/100,[c.R/255d,c.G/255d,c.B/255d],null);
         }
     }
-    public JpegOptions(ExportOptions options) {
-        Text="JPEG 匯出設定"; AutoScaleMode=Forms.AutoScaleMode.Dpi;
+    public JpegOptions(ExportOptions options,bool chinese) {
+        color.Text=chinese?"透明區底色":"Background"; Text=chinese?"JPEG 匯出設定":"JPEG export"; AutoScaleMode=Forms.AutoScaleMode.Dpi;
         FormBorderStyle=Forms.FormBorderStyle.FixedDialog; StartPosition=Forms.FormStartPosition.CenterParent;
         AutoSize=true; AutoSizeMode=Forms.AutoSizeMode.GrowAndShrink; MaximizeBox=MinimizeBox=false;
         quality.Value=Math.Clamp((decimal)Math.Round(options.quality*100),1,100);
@@ -393,9 +409,9 @@ sealed class JpegOptions : Forms.Form
             if(picker.ShowDialog(this)==Forms.DialogResult.OK) SetColor(picker.Color);
         };
         var row=new Forms.FlowLayoutPanel{AutoSize=true,WrapContents=false,Padding=new Forms.Padding(12)};
-        var next=new Forms.Button{Text="繼續",DialogResult=Forms.DialogResult.OK};
-        var cancel=new Forms.Button{Text="取消",DialogResult=Forms.DialogResult.Cancel};
-        row.Controls.AddRange([new Forms.Label{Text="品質 (%)",AutoSize=true,Padding=new Forms.Padding(0,5,0,0)},quality,color,next,cancel]);
+        var next=new Forms.Button{Text=chinese?"繼續":"Continue",DialogResult=Forms.DialogResult.OK};
+        var cancel=new Forms.Button{Text=chinese?"取消":"Cancel",DialogResult=Forms.DialogResult.Cancel};
+        row.Controls.AddRange([new Forms.Label{Text=chinese?"品質 (%)":"Quality (%)",AutoSize=true,Padding=new Forms.Padding(0,5,0,0)},quality,color,next,cancel]);
         Controls.Add(row); AcceptButton=next; CancelButton=cancel;
     }
 }

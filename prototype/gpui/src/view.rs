@@ -1,7 +1,57 @@
 use super::*;
 use Cmd::*;
 use session::{NativeAction as N, State};
-const TOOL_WIDTH: f32 = 126.;
+#[derive(Clone, Copy, Default)]
+pub(super) struct Layout {
+    button: f32,
+    text: f32,
+    pad: f32,
+    rail: f32,
+    tile: f32,
+    swatch: f32,
+    header: f32,
+    row: f32,
+    stack: bool,
+    tight: bool,
+}
+impl Layout {
+    fn new(width: f32, height: f32, size: u8, hints: bool) -> Self {
+        let step = size.min(2) as f32;
+        let button = 24. + step * 4.;
+        let rail = 164. + step * 16.;
+        let stack = hints && width < (if cfg!(windows) { 1270. } else { 1150. }) + step * 45.;
+        let tight = width < 1140.;
+        let text = (12. + step).min(if tight { 13. } else { 14. });
+        let row = button + 8.;
+        let header = if stack { 42. + step * 2. } else { row + 2. };
+        let swatch = 22. + step * 2.;
+        // Reserve room for the size switch, divider and all 16 color swatches.
+        let available = height - header - 3. * row - button - 3. * swatch - 90.;
+        let preferred = if hints { 37. + 3. * step } else { button + 4. };
+        let tile = preferred.min((available / 6.).floor().max(32.));
+        Self {
+            button,
+            rail,
+            stack,
+            tight,
+            text,
+            row,
+            header,
+            swatch,
+            tile,
+            pad: if tight { 4. + step } else { 6. + step * 2. },
+        }
+    }
+    fn top(self) -> f32 {
+        self.header + 2. * self.row
+    }
+    fn bar(self, h: f32) -> Div {
+        bar(h)
+            .gap(px(if self.tight { 4. } else { 6. }))
+            .px(px(if self.tight { 7. } else { 12. }))
+    }
+}
+
 const PANEL: u32 = 0x202328;
 const MUTED: u32 = 0x9eabbc;
 const BLUE: u32 = 0x73b3ff;
@@ -128,6 +178,7 @@ impl Lab {
             prefs.hint(cmd)
         };
         let active = match cmd {
+            Native(N::Buttons(n)) => prefs.button_size.min(2) == n,
             Native(N::ShortcutHints) => !prefs.hide_shortcuts,
             Native(N::Shadow) => !self.session.prefs.no_shadow,
             Native(N::Audio) => self.session.audio,
@@ -145,6 +196,7 @@ impl Lab {
             _ => false,
         };
         let disabled = match cmd {
+            Native(N::Language | N::Buttons(_) | N::About) => self.session.running(),
             Native(N::Stop) => !self.session.state.can_stop(),
             Native(_) => !self.session.ready || self.session.running(),
             _ if self.session.running() => true,
@@ -171,10 +223,13 @@ impl Lab {
             .items_center()
             .justify_center()
             .flex_none()
-            .h(px(32.))
-            .min_w(px(28.))
-            .px(px(10.))
-            .rounded(px(7.))
+            .h(px(self.layout.button))
+            .text_size(px(self.layout.text))
+            .line_height(px(self.layout.text + 3.))
+            .whitespace_nowrap()
+            .min_w(px(self.layout.button))
+            .px(px(self.layout.pad))
+            .rounded(px(6.))
             .bg(rgb(bg))
             .border_1()
             .border_color(rgb(if active { BLUE } else { bg }))
@@ -183,11 +238,15 @@ impl Lab {
             } else {
                 TEXT
             }))
-            .when(matches!(cmd, Pick(_)), |d| {
-                d.w_full().justify_start().h(px(36.))
+            .when(matches!(cmd, Pick(_) | Native(N::Language)), |d| {
+                d.w(px((self.layout.rail - 20.) / 2.))
+                    .px(px(2.))
+                    .h(px(self.layout.tile))
             })
+            .when(matches!(cmd, Native(N::Buttons(_))), |d| d.px_0().flex_1())
             .when(matches!(cmd, Color(_)), |d| {
-                d.size(px(28.))
+                d.min_w_0()
+                    .size(px(self.layout.swatch))
                     .rounded_full()
                     .px_0()
                     .border_2()
@@ -218,19 +277,16 @@ impl Lab {
             .when_some(shortcut, |d, key| {
                 let tool = matches!(cmd, Pick(_));
                 let light = matches!(cmd, Copy | Commit);
-                let stacked = cfg!(windows) && tool && key.len() > 1;
-                d.px(px(6.))
-                    .gap(px(5.))
-                    .when(tool && !stacked, |d| d.child(spacer()))
-                    .when(stacked, |d| {
-                        d.flex_col().justify_center().h(px(46.)).gap(px(2.))
-                    })
+
+                d.px(px(if tool { 1. } else { self.layout.pad.min(6.) }))
+                    .gap(px(4.))
+                    .when(tool, |d| d.flex_col().justify_center().gap(px(0.)))
                     .child(
                         div()
                             .flex_none()
                             .whitespace_nowrap()
-                            .text_size(px(11.))
-                            .line_height(px(15.))
+                            .text_size(px(if key.len() > 10 { 9. } else { 10. }))
+                            .line_height(px(13.))
                             .when(tool, |d| d.min_w(px(18.)).text_center())
                             .rounded(px(4.))
                             .px(px(3.))
@@ -247,35 +303,73 @@ impl Lab {
             })
     }
     fn tools(&self, cx: &Context<Self>) -> impl IntoElement {
+        let ui = self.layout;
+        let tools = [
+            (tr!("view.select"), Select),
+            (tr!("view.arrow"), Arrow),
+            (tr!("view.text"), Text),
+            (tr!("view.rectangle"), Rectangle),
+            (tr!("view.rounded_rectangle"), RoundedRectangle),
+            (tr!("view.ellipse"), Ellipse),
+            (tr!("view.line"), Line),
+            (tr!("view.pen"), Pen),
+            (tr!("view.highlight"), Highlight),
+            (tr!("view.pixelate"), Pixelate),
+            (tr!("view.crop"), Crop),
+        ];
+        let grid = div()
+            .flex()
+            .flex_wrap()
+            .flex_none()
+            .gap(px(4.))
+            .w_full()
+            .children(tools.map(|(label, t)| self.button(label, Pick(t), cx)))
+            .child(
+                self.button(tr!("view.language"), Native(N::Language), cx)
+                    .text_color(rgb(BLUE)),
+            );
+        let palette = || div().flex().flex_wrap().flex_none().w_full().gap(px(3.));
+        let sizes = div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .w_full()
+            .flex_none()
+            .child(quiet(tr!("view.buttons")))
+            .children(
+                [tr!("view.small"), tr!("view.medium"), tr!("view.large")]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(n, label)| self.button(label, Native(N::Buttons(n as u8)), cx)),
+            );
+        let animate = !cx.reduce_motion();
         div()
             .id("rail")
             .flex()
             .flex_col()
             .flex_none()
-            .w(px(TOOL_WIDTH))
-            .p(px(10.))
-            .gap(px(3.))
+            .w(px(ui.rail))
+            .p(px(8.))
+            .gap(px(6.))
             .bg(rgb(PANEL))
-            .overflow_y_scroll()
-            .children(
-                [
-                    (tr!("view.select"), Select),
-                    (tr!("view.arrow"), Arrow),
-                    (tr!("view.text"), Text),
-                    (tr!("view.rectangle"), Rectangle),
-                    (tr!("view.rounded_rectangle"), RoundedRectangle),
-                    (tr!("view.ellipse"), Ellipse),
-                    (tr!("view.line"), Line),
-                    (tr!("view.pen"), Pen),
-                    (tr!("view.highlight"), Highlight),
-                    (tr!("view.pixelate"), Pixelate),
-                    (tr!("view.crop"), Crop),
-                ]
-                .map(|(s, t)| self.button(s, Pick(t), cx)),
-            )
-            .child(div().w_full().my(px(7.)).h(px(1.)).bg(rgb(0x393e46)))
+            .child(sizes)
+            .child(grid.with_animation(
+                (
+                    "tool-grid",
+                    self.session.prefs.button_size as usize * 2 + usize::from(chinese()),
+                ),
+                Animation::new(Duration::from_millis(140)),
+                move |grid, t| {
+                    if animate {
+                        grid.opacity(0.75 + 0.25 * t)
+                    } else {
+                        grid
+                    }
+                },
+            ))
+            .child(div().w_full().h(px(1.)).bg(rgb(0x393e46)))
             .child(
-                div().flex().flex_wrap().gap(px(4.)).children(
+                palette().children(
                     [
                         (tr!("view.pink"), 0xff296e),
                         (tr!("view.blue"), 0x1674dd),
@@ -284,13 +378,13 @@ impl Lab {
                         (tr!("view.white"), 0xffffff),
                         (tr!("view.black"), 0x090b0f),
                     ]
-                    .map(|(s, c)| self.button(s, Color(c), cx)),
+                    .map(|(label, c)| self.button(label, Color(c), cx)),
                 ),
             )
-            .when(!self.colors.is_empty(), |bar| {
-                bar.child(div().text_xs().mt(px(6.)).child(tr!("view.recent_colors")))
+            .when(!self.colors.is_empty(), |rail| {
+                rail.child(quiet(tr!("view.recent_colors")).line_height(px(15.)))
                     .child(
-                        div().flex().flex_wrap().gap(px(4.)).children(
+                        palette().children(
                             [
                                 "recent0", "recent1", "recent2", "recent3", "recent4", "recent5",
                                 "recent6", "recent7", "recent8", "recent9",
@@ -329,7 +423,7 @@ impl Lab {
     }
     fn capture_bar(&self, cx: &Context<Self>) -> Div {
         let button = |title, act| self.button(title, Native(act), cx);
-        let row = bar(46.).bg(rgb(0x1c2026));
+        let row = self.layout.bar(self.layout.row).bg(rgb(0x1c2026));
         if !self.session.ready {
             return row.child(quiet(tr!("view.offline")));
         }
@@ -337,8 +431,8 @@ impl Lab {
             let label = match self.session.state {
                 State::Recording(start) => {
                     let secs = start.elapsed().as_secs();
-                    format!(
-                        tr!("view.recording"),
+                    tr_format!(
+                        "view.recording",
                         secs / 60,
                         secs % 60,
                         if self.session.audio {
@@ -387,20 +481,6 @@ impl Lab {
                 .child(quiet(key(0)))
                 .child(button(tr!("view.stop_key"), N::Bind(1)))
                 .child(quiet(key(1)))
-                .child(divider())
-                .child(button(tr!("view.folder"), N::Folder))
-                .child(quiet(
-                    self.session
-                        .prefs
-                        .folder
-                        .as_ref()
-                        .and_then(|v| v.file_name())
-                        .map(|s| s.to_string_lossy().chars().take(12).collect::<String>())
-                        .unwrap_or_else(|| tr!("view.downloads").into()),
-                ))
-                .when(self.session.prefs.folder.is_some(), |r| {
-                    r.child(button(tr!("view.reset"), N::ResetFolder))
-                })
                 .when(cfg!(target_os = "macos"), |r| {
                     r.child(button(tr!("view.shadows"), N::Shadow))
                 })
@@ -413,37 +493,73 @@ impl Lab {
                     },
                     N::ShortcutHints,
                 ))
+                .child(button(tr!("view.about"), N::About))
                 .child(button(tr!("view.done_settings"), N::Settings));
         }
-        row.child(quiet(tr!("view.capture_edit")))
-            .child(button(tr!("view.region"), N::Shot("region", false)))
-            .child(button(tr!("view.display"), N::Shot("display", false)))
-            .child(button(tr!("view.window"), N::Shot("window", false)))
-            .child(divider())
-            .child(button(tr!("view.capture_copy"), N::Shot("region", true)))
-            .child(spacer())
-            .when(self.session.denied, |r| {
-                r.child(button(tr!("view.permissions"), N::Privacy))
-            })
-            .when(self.session.saved.is_some(), |r| {
-                r.child(button(tr!("view.reveal"), N::Reveal))
-            })
-            .child(button(tr!("view.record"), N::Record))
-            .child(button(
-                if self.session.audio {
-                    tr!("view.audio_on")
-                } else {
-                    tr!("view.audio_off")
-                },
-                N::Audio,
-            ))
-            .child(divider())
-            .child(button(tr!("view.settings"), N::Settings))
+        row.when(!self.layout.tight, |r| {
+            r.child(quiet(tr!("view.capture_edit")))
+        })
+        .child(button(tr!("view.region"), N::Shot("region", false)))
+        .child(button(tr!("view.display"), N::Shot("display", false)))
+        .child(button(tr!("view.window"), N::Shot("window", false)))
+        .child(divider())
+        .child(button(tr!("view.capture_copy"), N::Shot("region", true)))
+        .child(spacer())
+        .when(self.session.denied, |r| {
+            r.child(button(tr!("view.permissions"), N::Privacy))
+        })
+        .when(self.session.saved.is_some(), |r| {
+            r.child(button(tr!("view.reveal"), N::Reveal))
+        })
+        .child(button(tr!("view.record"), N::Record))
+        .child(button(
+            if self.session.audio {
+                tr!("view.audio_on")
+            } else {
+                tr!("view.audio_off")
+            },
+            N::Audio,
+        ))
+        .child(divider())
+        .child(button(tr!("view.settings"), N::Settings))
     }
     fn options(&self, cx: &Context<Self>) -> Div {
         let b = |s, c| self.button(s, c, cx);
         let d = &self.page.doc;
-        let row = bar(46.).bg(rgb(0x191d22));
+        let row = self.layout.bar(self.layout.row).bg(rgb(0x191d22));
+        if self.session.settings {
+            let folder = |label, choose, reset, path: &Option<PathBuf>| {
+                let current = path
+                    .as_ref()
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| tr!("view.downloads").into());
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(b(label, Native(choose)))
+                    .child(quiet(current).truncate().flex_1().min_w_0())
+                    .when(path.is_some(), |r| {
+                        r.child(b(tr!("view.reset"), Native(reset)))
+                    })
+            };
+            return row
+                .child(folder(
+                    tr!("view.folder"),
+                    N::Folder,
+                    N::ResetFolder,
+                    &self.session.prefs.folder,
+                ))
+                .child(divider())
+                .child(folder(
+                    tr!("view.export_folder"),
+                    N::ExportFolder,
+                    N::ResetExport,
+                    &self.session.prefs.export_folder,
+                ));
+        }
         if let Some(input) = &self.size_input {
             return row
                 .child(quiet(if self.crop.is_some() {
@@ -468,9 +584,10 @@ impl Lab {
             let mut preview = d.clone();
             preview.trim(r);
             return row
-                .child(quiet(format!(
-                    tr!("view.crop_size"),
-                    preview.output_width, preview.output_height
+                .child(quiet(tr_format!(
+                    "view.crop_size",
+                    preview.output_width,
+                    preview.output_height
                 )))
                 .child(b(tr!("view.enter_size"), Size))
                 .child(spacer())
@@ -489,10 +606,10 @@ impl Lab {
             .map(|i| d.objects[i].tool)
             .unwrap_or(self.tool);
         let size = match tool {
-            Text | Stamp => format!(tr!("view.font_size"), self.brush.font_size),
-            Pixelate => format!(tr!("view.strength"), self.brush.width * 2.),
-            Highlight => format!(tr!("view.pen_width"), self.brush.width * 4.),
-            _ => format!(tr!("view.line_width"), self.brush.width),
+            Text | Stamp => tr_format!("view.font_size", self.brush.font_size),
+            Pixelate => tr_format!("view.strength", self.brush.width * 2.),
+            Highlight => tr_format!("view.pen_width", self.brush.width * 4.),
+            _ => tr_format!("view.line_width", self.brush.width),
         };
         row.when(!matches!(tool, Select | Crop), |r| {
             r.child(quiet(size))
@@ -612,7 +729,7 @@ impl Lab {
                     .child(
                         bar(44.)
                             .child(tr!("view.history"))
-                            .child(quiet(format!(tr!("view.record_count"), self.history.len())))
+                            .child(quiet(tr_format!("view.record_count", self.history.len())))
                             .child(spacer())
                             .child(self.button(tr!("view.close"), Cancel, cx)),
                     )
@@ -631,8 +748,15 @@ impl Render for Lab {
         let d = &self.page.doc;
         let (pw, ph) = (d.output_width, d.output_height);
         let vp = w.viewport_size();
-        let aw = f32::from(vp.width) - TOOL_WIDTH;
-        let ah = f32::from(vp.height) - 194.;
+        let ui = Layout::new(
+            vp.width.into(),
+            vp.height.into(),
+            self.session.prefs.button_size,
+            !self.session.prefs.hide_shortcuts,
+        );
+        self.layout = ui;
+        let aw = f32::from(vp.width) - ui.rail;
+        let ah = f32::from(vp.height) - ui.top() - ui.row;
         let z = self.zoom.unwrap_or_else(|| {
             ((aw - 96.) / pw as f32)
                 .min((ah - 96.) / ph as f32)
@@ -752,12 +876,12 @@ impl Render for Lab {
                 .clamp(44., (ah - 16.).clamp(100., 320.));
             let (ox, oy) = self.origin.get();
             let left = (x - 5.).clamp(
-                TOOL_WIDTH + 4. - ox,
-                (f32::from(vp.width) - ew - ox - 4.).max(TOOL_WIDTH + 4. - ox),
+                ui.rail + 4. - ox,
+                (f32::from(vp.width) - ew - ox - 4.).max(ui.rail + 4. - ox),
             );
             let top = (y - 4.).clamp(
-                150. - oy,
-                (f32::from(vp.height) - eh - oy - 52.).max(150. - oy),
+                ui.top() + 4. - oy,
+                (f32::from(vp.height) - eh - oy - ui.row - 4.).max(ui.top() + 4. - oy),
             );
             let frame = div()
                 .absolute()
@@ -774,10 +898,7 @@ impl Render for Lab {
             paper = paper.child(frame);
         }
         let b = |s, c| self.button(s, c, cx);
-        // Windows modifier names occupy more space than the corresponding Mac symbols.
-        let narrow = vp.width < px(if cfg!(windows) { 1240. } else { 1100. })
-            && !self.session.prefs.hide_shortcuts;
-        let top = |s, c| b(s, c).when(narrow, |d| d.flex_col().h(px(42.)).gap(px(1.)));
+        let top = |s, c| b(s, c).when(ui.stack, |d| d.flex_col().h(px(ui.header - 5.)).gap(px(0.)));
         let status = if self.failed {
             tr!("view.save_failed").to_string()
         } else if self.hint.is_some() {
@@ -797,7 +918,7 @@ impl Render for Lab {
             .flex()
             .flex_col()
             .track_focus(&self.focus)
-            .text_size(px(13.))
+            .text_size(px(ui.text))
             .text_color(rgb(TEXT))
             .bg(rgb(0x14171b))
             .on_drop(cx.listener(Self::dropped))
@@ -825,7 +946,7 @@ impl Render for Lab {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::up))
             .child(
-                bar(54.)
+                ui.bar(ui.header)
                     .child(top(tr!("view.new"), New))
                     .child(top(tr!("view.open"), Open))
                     .child(top(tr!("view.paste_image"), PasteImage))
@@ -862,7 +983,7 @@ impl Render for Lab {
                             .pl(px(8.))
                             .rounded(px(7.))
                             .bg(rgb(0x16191e))
-                            .child(quiet(tr!("view.quality")))
+                            .when(!ui.tight, |r| r.child(quiet(tr!("view.quality"))))
                             .child(
                                 b(tr!("view.minus"), Quality(-5))
                                     .id("quality-down")
@@ -923,7 +1044,7 @@ impl Render for Lab {
                 ),
             )
             .child(
-                bar(48.)
+                ui.bar(ui.row)
                     .child(b(tr!("view.zoom_out"), Minus))
                     .child(quiet(format!(tr!("view.percent"), 100. * z)))
                     .child(b(tr!("view.zoom_in"), Plus))
@@ -949,13 +1070,39 @@ impl Render for Lab {
                             ),
                     )
                     .child(spacer())
-                    .child(quiet(format!(
-                        tr!("view.canvas_info"),
+                    .child(quiet(tr_format!(
+                        "view.canvas_info",
                         d.objects.len(),
                         pw,
                         ph
                     ))),
             )
             .when(!self.history.is_empty(), |d| d.child(self.overlay(cx)))
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::Layout;
+    #[test]
+    fn two_columns_and_full_color_history_fit_the_smallest_editor() {
+        for hints in [true, false] {
+            for n in 0..=2 {
+                let ui = Layout::new(960., 600., n, hints);
+                // Rail padding, five gaps, six tile rows, picker, divider, label and three color rows.
+                let rail_height = 16.
+                    + 5. * 6.
+                    + 6. * ui.tile
+                    + 5. * 4.
+                    + ui.button
+                    + 1.
+                    + 15.
+                    + 3. * ui.swatch
+                    + 3.;
+                assert!(rail_height <= 600. - ui.top() - ui.row);
+                assert!(ui.rail - 16. >= 6. * ui.swatch + 5. * 3.);
+                assert!(ui.button >= 24.);
+            }
+        }
     }
 }

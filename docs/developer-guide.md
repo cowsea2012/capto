@@ -1,6 +1,12 @@
 # Capto 開發說明
 
-## Windows 錄影與箭頭游標修正（0.1.19）
+## 0.1.20 編輯器與 Windows 錄影
+
+兩欄工具使用 Layout 計算按鈕、色盤、可用畫布及文字輸入邊界。capture.json 新增 chinese、button_size、export_folder，舊設定預設英文小按鈕。folder 仍是影片位置。兩種操作分別經 Command.directory 傳給原生儲存面板或錄影器。language 同步選單，version 回傳實際 bundle 或組件版本。系統原生對話框沿用作業系統語言。
+
+Windows 不再使用視窗擷取排除，避免 RustDesk 黑屏。主視窗在錄影期間最小化，RecordingPlacement 按實體像素在錄影區外尋找控制列位置。若沒有空間則先確認有效的停止快捷鍵。驗證用 Capto.Core.Tests、Overlay.Tests 及 Rust 雙端測試。
+
+## 歷史紀錄 · Windows 錄影與箭頭游標修正（0.1.19）
 
 Windows 框選速拍與錄影共用 WindowsCaptureService 的每螢幕 WPF 遮罩。錄影傳出該螢幕的 device name 及本地實體像素，寬高向下取偶數。錄影橋接的選區等待不可佔住命令讀取。CaptureVisibility 只在選區未完成時讓重新開啟取消選區。影片編碼器初始化前提供控制列或工作列入口，停止、取消與錯誤都要恢復視窗。通知區直接叫回編輯器及要求停止。單例重新啟動的顯示要求與檔案匯入分開處理，只有匯入等待錄影結束。
 
@@ -45,7 +51,7 @@ native/mac/build.sh 一併編譯舊版 Sources/Capto/InlineTextView.swift 及 Ca
 
 ## Mac GPUI 介面文案
 
-編輯器、設定、狀態、按鈕及提示用 prototype/gpui/locales/zh-Hant.json 的語意鍵。以 tr! 取用，動態文字保留 Rust 格式欄位。build.rs 在建置時產生字串常值，其他語系的鍵必須與繁中一致。新增譯本時複製成 locales/語系代碼.json，再設定 CAPTO_LOCALE 建置。此版本沒有執行中切換語系的選單。
+編輯器使用 prototype/gpui/locales/en.json 和 zh-Hant.json。build.rs 檢查兩個語言的鍵並產生 tr!、tr_format! 巨集。兩套字串隨程式內建，可在執行期間切換。
 
 AppKit 選單、擷取、錄影、快捷鍵及平台錯誤使用 Sources/PlatformContracts/MacText.swift。繁中為內建預設。其他語系可在簽署前把對應的 MacUI.strings 放入 App 的 Contents/Resources/語系代碼.lproj，保留 Foundation 格式參數。系統權限說明由 Info.plist 提供，另可用 InfoPlist.strings 翻譯。macOS、Sparkle 及系統傳回的錯誤各自管理翻譯。
 

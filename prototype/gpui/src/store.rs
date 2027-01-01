@@ -357,8 +357,8 @@ pub fn description(dir: &Path) -> Option<(String, String)> {
     };
     Some((
         format!("{}{}", prefix, d.name),
-        format!(
-            tr!("store.details"),
+        tr_format!(
+            "store.details",
             d.output_width,
             d.output_height,
             d.objects.len()

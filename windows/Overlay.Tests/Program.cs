@@ -58,6 +58,22 @@ static class Program
         cancelPick.Cancel();
         if(await abandoned!=null || Visible().Length!=0) throw new Exception("Reopen left a recording overlay");
         Console.WriteLine("Recording on secondary display and cancellation on reopen passed");
+        var display=System.Windows.Forms.Screen.PrimaryScreen!;
+        foreach(bool chinese in new[]{false,true}) {
+            var clicks=0;
+            using var panel=new RecordingControls(chinese,()=>clicks++);
+            ScreenRect local=new(80,90,200,140);
+            if(!panel.Prepare(display.DeviceName,local,"Ctrl+Shift+L")) throw new Exception("Recording controls unavailable");
+            local.Offset(display.Bounds.Location);
+            if(!panel.Visible || panel.Bounds.IntersectsWith(local)) throw new Exception("Stop control overlaps the frame");
+            var button=panel.Controls.OfType<System.Windows.Forms.Button>().Single();
+            if(!button.Text.Contains(chinese?"停止錄影":"Stop")) throw new Exception("Stop language mismatch");
+            panel.Started();
+            button.PerformClick();
+            panel.Saving();
+            if(button.Enabled || clicks!=1) throw new Exception("Stop control failed");
+        }
+        Console.WriteLine("English and Chinese floating controls outside recording region passed");
         Console.WriteLine("Two WPF overlays, secondary crop with negative origin, and cancellation passed");
     }
 }

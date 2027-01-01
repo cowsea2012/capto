@@ -13,6 +13,7 @@ pub struct ImageExport {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Command<'a> {
+    pub chinese: bool,
     pub action: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub export: Option<ImageExport>,
@@ -102,13 +103,10 @@ mod backend {
         os::windows::process::CommandExt,
         process::{ChildStdin, Stdio},
     };
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SW_RESTORE, SetWindowDisplayAffinity, ShowWindowAsync, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
-    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SW_RESTORE, ShowWindowAsync};
     pub struct Bridge {
         stdin: ChildStdin,
         editor: isize,
-        excluded: bool,
     }
     fn packet(input: &mut impl Read) -> Result<Event> {
         let mut len = [0];
@@ -163,40 +161,18 @@ mod backend {
             Ok(Self {
                 stdin,
                 editor: hwnd.hwnd.get(),
-                excluded: false,
             })
         }
         pub fn send(&mut self, cmd: &Command<'_>) -> Result<()> {
-            let mut line = if cmd.action == "record" {
-                let mut message = serde_json::to_value(cmd)?;
-                // Only the process that owns the top-level HWND can set capture affinity.
-                self.excluded = unsafe {
-                    SetWindowDisplayAffinity(self.editor as _, WDA_EXCLUDEFROMCAPTURE) != 0
-                };
-                message["editorExcluded"] = self.excluded.into();
-                serde_json::to_vec(&message)?
-            } else {
-                serde_json::to_vec(cmd)?
-            };
+            let mut line = serde_json::to_vec(cmd)?;
             line.push(b'\n');
-            if let Err(error) = self.stdin.write_all(&line) {
-                if cmd.action == "record" {
-                    self.end_capture(false);
-                }
-                return Err(error.into());
-            }
+            self.stdin.write_all(&line)?;
             Ok(())
         }
-        pub fn end_capture(&mut self, offline: bool) {
+        pub fn restore_editor(&self) {
+            // The bridge can no longer restore a hidden editor after a disconnect.
             unsafe {
-                if self.excluded {
-                    SetWindowDisplayAffinity(self.editor as _, WDA_NONE);
-                    self.excluded = false;
-                }
-                // A crashed bridge cannot unhide the editor on our behalf.
-                if offline {
-                    ShowWindowAsync(self.editor as _, SW_RESTORE);
-                }
+                ShowWindowAsync(self.editor as _, SW_RESTORE);
             }
         }
     }

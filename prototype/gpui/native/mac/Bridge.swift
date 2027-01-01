@@ -27,6 +27,7 @@ private struct Command: Decodable {
     }
     let export: Export?
     let action: String
+    let chinese: Bool?
     let audio: Bool
     let shadows: Bool
     let directory: String?
@@ -161,12 +162,20 @@ private struct Command: Decodable {
             class_addMethod(cls, NSSelectorFromString("applicationShouldTerminate:"), imp_implementationWithBlock(veto), "Q@:@")
         }
         menu()
+        let info=Bundle.main.infoDictionary
+        let version=info?["CFBundleShortVersionString"] as? String ?? name
+        let build=info?["CFBundleVersion"] as? String ?? "–"
+        text("version", "\(version) (\(build))")
         text("ready", capture.permission == .granted ? "granted" : "needsPermission")
     }
+    private var installedItems = [NSMenuItem]()
     private func installMenus() {
+        for item in installedItems { item.menu?.removeItem(item) }
+        installedItems.removeAll()
         let bar = NSApp.mainMenu ?? NSMenu()
         func submenu(_ title: String) -> NSMenu {
             let item = bar.addItem(withTitle: title, action: nil, keyEquivalent: "")
+            installedItems.append(item)
             let menu = NSMenu(title: title)
             item.submenu = menu
             return menu
@@ -174,15 +183,19 @@ private struct Command: Decodable {
         func add(_ menu: NSMenu, _ title: String, _ action: String, _ key: String = "",
                  _ flags: NSEvent.ModifierFlags = .command) {
             let item = menu.addItem(withTitle: title, action: #selector(invoke(_:)), keyEquivalent: key)
+            installedItems.append(item)
             item.keyEquivalentModifierMask = flags
             item.representedObject = action
             item.target = self
         }
         let app = bar.items.first?.submenu ?? submenu(name)
         #if CAPTO_INSTALLED
+        add(app, MacText.choose("About Capto","關於 Capto"), "about")
         add(app, MacText.appSettings, "appSettings", ",")
         add(app, MacText.checkUpdates, "updates")
-        app.addItem(.separator())
+        let divider = NSMenuItem.separator()
+        installedItems.append(divider)
+        app.addItem(divider)
         #endif
         if !app.items.contains(where: { $0.keyEquivalent == "q" }) {
             add(app, String(format: MacText.quitApp, name), "quit", "q")
@@ -205,7 +218,7 @@ private struct Command: Decodable {
         add(editMenu, MacText.frontObject, "frontObject")
         add(editMenu, MacText.backObject, "backObject")
         let toolsMenu = submenu(MacText.toolsMenu)
-        for tool in Tool.available { add(toolsMenu, tool.title, "tool:" + tool.rawValue) }
+        for tool in Tool.available { add(toolsMenu, tool.interfaceTitle, "tool:" + tool.rawValue) }
         #if CAPTO_INSTALLED
         add(toolsMenu, MacText.toolSettings, "toolSettings")
         publishTools()
@@ -285,10 +298,13 @@ private struct Command: Decodable {
         preferences?.present(section)
     }
     #endif
-    private func exportImage(_ options: Command.Export?) {
+    private func exportImage(_ options: Command.Export?, directory: String?) {
         guard var options, options.background.count == 3, let window = editor,
               window.attachedSheet == nil else { send("exportFailed"); return }
         let panel = NSSavePanel()
+        if let directory {
+            panel.directoryURL = URL(fileURLWithPath:directory,isDirectory:true)
+        }
         panel.allowedContentTypes = [options.jpeg ? .jpeg : .png]
         panel.nameFieldStringValue = ImageExportFilename.make(format: options.jpeg ? .jpeg : .png)
         let quality = NSSlider(value: options.quality, minValue: 0.01, maxValue: 1, target: nil, action: nil)
@@ -414,7 +430,18 @@ private struct Command: Decodable {
             menu()
             DispatchQueue.main.async { resume() }
         #endif
-        case "export": exportImage(cmd.export)
+        case "language":
+            let english = cmd.chinese != true
+            if MacText.english != english {
+                MacText.english = english
+                #if CAPTO_INSTALLED
+                preferences?.close()
+                preferences = nil
+                #endif
+                installMenus()
+                menu()
+            }
+        case "export": exportImage(cmd.export, directory: cmd.directory)
         case "hints":
             hideShortcuts = cmd.hideShortcuts ?? false
             capture.hideShortcuts = hideShortcuts

@@ -1,49 +1,57 @@
 import Foundation
+import os
 
 /// Native AppKit strings. Use MacUI.strings in a localized bundle for overrides.
 /// Embedded Traditional Chinese defaults are also available to SwiftPM tests.
 public enum MacText {
+    private static let language = OSAllocatedUnfairLock(initialState: false)
+    public static var english: Bool {
+        get { language.withLock { $0 } }
+        set { language.withLock { $0 = newValue } }
+    }
+    public static func choose(_ en: String, _ zh: String) -> String { english ? en : zh }
+
     private static func text(_ key: String, _ fallback: String) -> String {
         Bundle.main.localizedString(forKey: key, value: fallback, table: "MacUI")
     }
-    public static let editMenu = text("editMenu", "編輯")
-    public static let copyResult = text("copyResult", "複製圖片")
-    public static let pasteBase = text("pasteBase", "貼上圖片")
-    public static let duplicateObject = text("duplicateObject", "複製物件")
-    public static let deleteObject = text("deleteObject", "刪除物件")
-    public static let frontObject = text("frontObject", "移到最前")
-    public static let backObject = text("backObject", "移到最後")
-    public static let toolsMenu = text("toolsMenu", "工具")
-    public static let applyCrop = text("applyCrop", "套用裁剪")
-    public static let resizeImage = text("resizeImage", "調整圖片尺寸…")
-    public static let rotateRight = text("rotateRight", "順時針旋轉 90°")
-    public static let rotateLeft = text("rotateLeft", "逆時針旋轉 90°")
-    public static let rotateHalf = text("rotateHalf", "旋轉 180°")
-    public static let appSettings = text("appSettings", "設定…")
-    public static let toolSettings = text("toolSettings", "工具快捷鍵設定…")
-    public static let undoEdit = text("undoEdit", "還原")
-    public static let redoEdit = text("redoEdit", "重做")
-    public static let revealMovie = text("revealMovie", "顯示上次錄影檔案")
-    public static let fileMenu = text("fileMenu", "檔案")
-    public static let openFile = text("openFile", "開啟圖片／專案…")
-    public static let saveAs = text("saveAs", "另存專案…")
-    public static let exportImage = text("exportImage", "匯出圖片…")
-    public static let historyMenu = text("historyMenu", "過往工作…")
-    public static let revealRecovery = text("revealRecovery", "開啟恢復資料夾")
-    public static let closeEditor = text("closeEditor", "關閉視窗")
-    public static let viewMenu = text("viewMenu", "顯示")
-    public static let fitImage = text("fitImage", "適合視窗")
-    public static let actualSize = text("actualSize", "實際大小")
-    public static let zoomIn = text("zoomIn", "放大")
-    public static let zoomOut = text("zoomOut", "縮小")
-    public static let qualityLabel = text("qualityLabel", "品質")
-    public static let backgroundLabel = text("backgroundLabel", "透明區底色")
-    public static let captureMenu = text("captureMenu", "擷取")
-    public static let displayEditor = text("displayEditor", "全螢幕速拍")
-    public static let windowEditor = text("windowEditor", "視窗速拍…")
-    public static let regionEditor = text("regionEditor", "十字框選並開啟編輯器")
-    public static let captureSettings = text("captureSettings", "擷取設定…")
-    public static let cancelled = text("cancelled", "已取消")
+    public static var editMenu: String { choose("Edit", text("editMenu", "編輯")) }
+    public static var copyResult: String { choose("Copy Image", text("copyResult", "複製圖片")) }
+    public static var pasteBase: String { choose("Paste Image", text("pasteBase", "貼上圖片")) }
+    public static var duplicateObject: String { choose("Duplicate", text("duplicateObject", "複製物件")) }
+    public static var deleteObject: String { choose("Delete", text("deleteObject", "刪除物件")) }
+    public static var frontObject: String { choose("Bring to Front", text("frontObject", "移到最前")) }
+    public static var backObject: String { choose("Send to Back", text("backObject", "移到最後")) }
+    public static var toolsMenu: String { choose("Tools", text("toolsMenu", "工具")) }
+    public static var applyCrop: String { choose("Apply Crop", text("applyCrop", "套用裁剪")) }
+    public static var resizeImage: String { choose("Resize Image…", text("resizeImage", "調整圖片尺寸…")) }
+    public static var rotateRight: String { choose("Rotate Right 90°", text("rotateRight", "順時針旋轉 90°")) }
+    public static var rotateLeft: String { choose("Rotate Left 90°", text("rotateLeft", "逆時針旋轉 90°")) }
+    public static var rotateHalf: String { choose("Rotate 180°", text("rotateHalf", "旋轉 180°")) }
+    public static var appSettings: String { choose("Settings…", text("appSettings", "設定…")) }
+    public static var toolSettings: String { choose("Tool Shortcuts…", text("toolSettings", "工具快捷鍵設定…")) }
+    public static var undoEdit: String { choose("Undo", text("undoEdit", "還原")) }
+    public static var redoEdit: String { choose("Redo", text("redoEdit", "重做")) }
+    public static var revealMovie: String { choose("Show Last Recording", text("revealMovie", "顯示上次錄影檔案")) }
+    public static var fileMenu: String { choose("File", text("fileMenu", "檔案")) }
+    public static var openFile: String { choose("Open Image or Project…", text("openFile", "開啟圖片／專案…")) }
+    public static var saveAs: String { choose("Save Project As…", text("saveAs", "另存專案…")) }
+    public static var exportImage: String { choose("Export Image…", text("exportImage", "匯出圖片…")) }
+    public static var historyMenu: String { choose("History…", text("historyMenu", "過往工作…")) }
+    public static var revealRecovery: String { choose("Show Recovery Folder", text("revealRecovery", "開啟恢復資料夾")) }
+    public static var closeEditor: String { choose("Close Window", text("closeEditor", "關閉視窗")) }
+    public static var viewMenu: String { choose("View", text("viewMenu", "顯示")) }
+    public static var fitImage: String { choose("Fit to Window", text("fitImage", "適合視窗")) }
+    public static var actualSize: String { choose("Actual Size", text("actualSize", "實際大小")) }
+    public static var zoomIn: String { choose("Zoom In", text("zoomIn", "放大")) }
+    public static var zoomOut: String { choose("Zoom Out", text("zoomOut", "縮小")) }
+    public static var qualityLabel: String { choose("Quality", text("qualityLabel", "品質")) }
+    public static var backgroundLabel: String { choose("Background", text("backgroundLabel", "透明區底色")) }
+    public static var captureMenu: String { choose("Capture", text("captureMenu", "擷取")) }
+    public static var displayEditor: String { choose("Full Screen", text("displayEditor", "全螢幕速拍")) }
+    public static var windowEditor: String { choose("Capture Window…", text("windowEditor", "視窗速拍…")) }
+    public static var regionEditor: String { choose("Capture Region in Editor", text("regionEditor", "十字框選並開啟編輯器")) }
+    public static var captureSettings: String { choose("Capture Settings…", text("captureSettings", "擷取設定…")) }
+    public static var cancelled: String { choose("Cancelled", text("cancelled", "已取消")) }
     public static let permission = text("permission", "請在系統設定 → 隱私權與安全性 → 螢幕與系統音訊錄製，允許 Capto 擷取螢幕。圖片編輯仍可使用。")
     public static let invalidFolder = text("invalidFolder", "錄影資料夾設定無效，請在設定中重新選擇。")
     public static let unwritableFolder = text("unwritableFolder", "錄影資料夾不存在或無法寫入，請在設定中重新選擇。")
@@ -86,40 +94,40 @@ public enum MacText {
     public static let copyAnnotation = text("copyAnnotation", "無法複製標註。")
     public static let relaunchMissing = text("relaunchMissing", "找不到重新啟動程式；目前工作仍保留，請重新建置完整 App。")
     public static let regionSize = text("regionSize", "%ld × %ld px")
-    public static let regionSizeWithKey = text("regionSizeWithKey", "%ld × %ld px  ·  Esc 取消")
+    public static var regionSizeWithKey: String { choose("%ld × %ld px  ·  Esc to cancel", text("regionSizeWithKey", "%ld × %ld px  ·  Esc 取消")) }
     public static let windowLabel = text("windowLabel", "%@ — %@")
     public static let application = text("application", "App")
     public static let displayLabel = text("displayLabel", "%@ · %ld × %ld")
     public static let sourceLabel = text("sourceLabel", "%@ · #%u")
-    public static let recordTitle = text("recordTitle", "Capto 框選錄影")
+    public static var recordTitle: String { choose("Capto · Record Area", text("recordTitle", "Capto 框選錄影")) }
     public static let noWindow = text("noWindow", "目前沒有可擷取的視窗。")
-    public static let untitledWindow = text("untitledWindow", "未命名視窗")
-    public static let chooseWindow = text("chooseWindow", "選擇要速拍的視窗")
-    public static let windowHelp = text("windowHelp", "只擷取選中的視窗。")
-    public static let capture = text("capture", "擷取")
-    public static let cancel = text("cancel", "取消")
+    public static var untitledWindow: String { choose("Untitled window", text("untitledWindow", "未命名視窗")) }
+    public static var chooseWindow: String { choose("Select Window", text("chooseWindow", "選擇要速拍的視窗")) }
+    public static var windowHelp: String { choose("Capture only the selected window.", text("windowHelp", "只擷取選中的視窗。")) }
+    public static var capture: String { choose("Capture", text("capture", "擷取")) }
+    public static var cancel: String { choose("Cancel", text("cancel", "取消")) }
     public static let windowGone = text("windowGone", "目標視窗已不存在，請重新選擇。")
-    public static let display = text("display", "顯示器")
-    public static let chooseDisplay = text("chooseDisplay", "選擇全螢幕速拍的顯示器")
+    public static var display: String { choose("Display", text("display", "顯示器")) }
+    public static var chooseDisplay: String { choose("Select a display", text("chooseDisplay", "選擇全螢幕速拍的顯示器")) }
     public static let invalidDisplay = text("invalidDisplay", "未選擇有效顯示器。")
     public static let noDisplay = text("noDisplay", "目前沒有可錄影的螢幕。")
-    public static let captureTitle = text("captureTitle", "Capto 框選速拍")
-    public static let openApp = text("openApp", "開啟 %@")
-    public static let quitApp = text("quitApp", "結束 %@")
+    public static var captureTitle: String { choose("Capto · Select Area", text("captureTitle", "Capto 框選速拍")) }
+    public static var openApp: String { choose("Open %@", text("openApp", "開啟 %@")) }
+    public static var quitApp: String { choose("Quit %@", text("quitApp", "結束 %@")) }
     public static let appName = text("appName", "Capto")
     public static let labName = text("labName", "Capto Lab")
     public static let labBadge = text("labBadge", "Lab")
     public static let quitKey = text("quitKey", "⌘Q")
     public static let globalKeys = text("globalKeys", "⌃⌥⇧")
-    public static let stop = text("stop", "停止錄影")
-    public static let copyRegion = text("copyRegion", "框選並複製")
-    public static let copyDisplay = text("copyDisplay", "全螢幕並複製")
-    public static let copyWindow = text("copyWindow", "視窗並複製")
-    public static let record = text("record", "區域錄影")
-    public static let checkUpdates = text("checkUpdates", "檢查更新…")
-    public static let resumeUpdate = text("resumeUpdate", "繼續安裝更新")
-    public static let letterOnly = text("letterOnly", "請使用英文字母")
-    public static let unsupported = text("unsupported", "不支援的操作")
-    public static let canvasText = text("canvasText", "畫布文字")
-    public static let canvasHelp = text("canvasHelp", "Return 換行，Command Return 完成，Escape 取消。")
+    public static var stop: String { choose("Stop Recording", text("stop", "停止錄影")) }
+    public static var copyRegion: String { choose("Copy Region", text("copyRegion", "框選並複製")) }
+    public static var copyDisplay: String { choose("Copy Full Screen", text("copyDisplay", "全螢幕並複製")) }
+    public static var copyWindow: String { choose("Copy Window", text("copyWindow", "視窗並複製")) }
+    public static var record: String { choose("Record Area", text("record", "區域錄影")) }
+    public static var checkUpdates: String { choose("Check for Updates…", text("checkUpdates", "檢查更新…")) }
+    public static var resumeUpdate: String { choose("Resume Update", text("resumeUpdate", "繼續安裝更新")) }
+    public static var letterOnly: String { choose("Use a letter from A to Z.", text("letterOnly", "請使用英文字母")) }
+    public static var unsupported: String { choose("Unsupported action", text("unsupported", "不支援的操作")) }
+    public static var canvasText: String { choose("Canvas text", text("canvasText", "畫布文字")) }
+    public static var canvasHelp: String { choose("Return for a new line, Command-Return to finish, Esc to cancel.", text("canvasHelp", "Return 換行，Command Return 完成，Escape 取消。")) }
 }

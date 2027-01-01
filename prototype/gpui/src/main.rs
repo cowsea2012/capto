@@ -1,5 +1,13 @@
 #![cfg_attr(all(windows, feature = "installed"), windows_subsystem = "windows")]
 include!(concat!(env!("OUT_DIR"), "/messages.rs"));
+static CHINESE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn chinese() -> bool {
+    CHINESE.load(std::sync::atomic::Ordering::Relaxed)
+}
+fn set_chinese(value: bool) {
+    CHINESE.store(value, std::sync::atomic::Ordering::Relaxed)
+}
+
 const INSTALLED: bool = cfg!(feature = "installed");
 const APP_NAME: &str = if INSTALLED {
     tr!("main.product")
@@ -84,6 +92,7 @@ struct Edit {
 }
 struct Lab {
     session: session::Session,
+    layout: view::Layout,
     focus: FocusHandle,
     page: Page,
     tool: Tool,
@@ -120,6 +129,8 @@ struct Lab {
 }
 impl Lab {
     fn new(cx: &mut Context<Self>) -> Self {
+        let prefs = session::Preferences::load();
+        set_chinese(prefs.chinese);
         let root = store::root().ok();
         let restored = root.as_ref().and_then(|r| {
             store::work_list(r)
@@ -136,7 +147,8 @@ impl Lab {
         let has_style = style.is_some();
         let (brush, colors) = style.unwrap_or_default();
         Self {
-            session: Default::default(),
+            session: session::Session::with_preferences(prefs),
+            layout: Default::default(),
             focus: cx.focus_handle(),
             page: restored.unwrap_or_else(Page::blank),
             tool: Arrow,
@@ -888,8 +900,8 @@ impl Lab {
                 d.jpeg_quality =
                     ((d.jpeg_quality * 100.).round() + step as f64).clamp(1., 100.) / 100.;
                 if self.commit(d) {
-                    self.note(format!(
-                        tr!("main.jpeg_quality"),
+                    self.note(tr_format!(
+                        "main.jpeg_quality",
                         self.page.doc.jpeg_quality * 100.
                     ))
                 }
@@ -1232,7 +1244,7 @@ fn main() {
         let opening = cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                window_min_size: Some(size(px(960.), px(640.))),
+                window_min_size: Some(size(px(960.), px(600.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some(
                         if INSTALLED {
