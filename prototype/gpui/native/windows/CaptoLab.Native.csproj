@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PlatformTarget>x64</PlatformTarget>
+    <Platform>x64</Platform>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <ApplicationManifest>../../../../windows/Capto.Windows/app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(InstalledCapto)'=='true'">
+    <AssemblyName>Capto</AssemblyName>
+    <ApplicationIcon>../../../../windows/Resources/Capto.ico</ApplicationIcon>
+    <DefineConstants>$(DefineConstants);CAPTO_INSTALLED</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../../windows/Capto.Update/Capto.Update.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(InstalledCapto)'=='true'">
+    <Compile Include="../../../../windows/Capto.Windows/Services/AppPaths.cs" />
+    <Compile Include="../../../../windows/Capto.Windows/Services/LaunchAtLogin.cs" />
+    <Compile Include="../../../../windows/Capto.Windows/Preferences.cs" />
+    <Compile Include="../../../../windows/Capto.Windows/Services/SingleInstance.cs" />
+    <EmbeddedResource Include="../../../../windows/config/release-update-settings.json" LogicalName="Capto.ReleaseUpdateSettings.json" />
+    <EmbeddedResource Include="../../../../windows/config/release-public-key.pem" LogicalName="Capto.ReleasePublicKey.pem" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <ProjectReference Include="../../../../windows/Capto.Core/Capto.Core.csproj" />
+    <Compile Include="../../../../windows/Capto.Windows/Services/WindowsCaptureService.cs" />
+    <Compile Include="../../../../windows/Capto.Windows/Services/RegionSelectionGesture.cs" />
+    <Compile Include="../../../../windows/Capto.Windows/Services/GlobalHotkeys.cs" />
+    <PackageReference Include="ScreenRecorderLib" Version="7.0.1" />
+  </ItemGroup>
+</Project>

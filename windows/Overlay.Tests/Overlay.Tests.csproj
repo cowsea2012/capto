@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Remove="System.Drawing" />
+    <Using Remove="System.Windows.Forms" />
+    <ProjectReference Include="../Capto.Core/Capto.Core.csproj" />
+    <Compile Include="../Capto.Windows/Services/WindowsCaptureService.cs" />
+    <Compile Include="../Capto.Windows/Services/RegionSelectionGesture.cs" />
+  </ItemGroup>
+</Project>

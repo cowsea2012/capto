@@ -1,0 +1,84 @@
+name: Private Windows portable
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: windows/global.json
+      - name: Select SDK and shader compiler
+        shell: pwsh
+        run: |
+          $fxc=Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\fxc.exe' | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$fxc) { throw "Missing Windows SDK fxc" }
+          "GPUI_FXC_PATH=$($fxc.FullName)" >> $env:GITHUB_ENV
+          Copy-Item windows/global.json global.json
+          cd prototype/gpui
+          rustc -V
+      - uses: actions/cache/restore@v4
+        id: rust-cache
+        with:
+          path: |
+            ~/.cargo/registry
+            prototype/gpui/target
+          restore-keys: capto-win-x64-v1-
+          key: capto-win-x64-v1-${{ hashFiles('prototype/gpui/Cargo.lock','prototype/gpui/rust-toolchain.toml') }}
+      - name: Verify update client
+        run: dotnet run --project windows/Capto.Update.Tests -c Release -p:RestoreLockedMode=true
+      - name: Verify selection on two synthetic screens
+        timeout-minutes: 2
+        run: dotnet run --project windows/Overlay.Tests -c Release -p:RestoreLockedMode=true
+      - name: Compile editor and package
+        run: ./prototype/gpui/package-windows.ps1 -Version 0.1.16
+      - uses: actions/cache/save@v4
+        if: always() && steps.rust-cache.outputs.cache-hit != 'true' && hashFiles('prototype/gpui/target/**/libgpui*.rlib') != ''
+        with:
+          path: |
+            ~/.cargo/registry
+            prototype/gpui/target
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+      - name: Verify extracted portable layout
+        run: |
+          Expand-Archive build/windows-gpui/0.1.16/releases/*Portable.zip unpack
+          foreach ($name in 'Capto.exe','Update.exe','current/Capto.Editor.exe','current/Capto.exe','current/Capto.Update.dll','current/msvcp140.dll','current/concrt140.dll','current/vcruntime140_1.dll','.portable') {
+            if (!(Test-Path "unpack/$name")) { throw "Missing $name" }
+          }
+          python -c "from pathlib import Path; shaders=list(Path('prototype/gpui/target/x86_64-pc-windows-msvc/release/build').glob('gpui_renderer_d3d11*/**/*.cso')); exe=Path('unpack/current/Capto.Editor.exe').read_bytes(); print(len(shaders), 'shader files'); assert len(set(p.name for p in shaders))==16 and all(p.read_bytes().startswith(b'DXBC') and p.read_bytes() in exe for p in shaders)"
+          if ($LASTEXITCODE) { throw 'Missing shader code' }
+          Add-Type -AssemblyName System.Drawing
+          $bitmap=[System.Drawing.Bitmap]::new(96,96)
+          $bitmap.Save("$pwd/input.png",[System.Drawing.Imaging.ImageFormat]::Png)
+          $bitmap.Dispose()
+          $p=Start-Process unpack/current/Capto.Editor.exe -ArgumentList '--roundtrip',"$pwd/input.png","$pwd/example.capto" -Wait -PassThru
+          if ($p.ExitCode -or !(Test-Path example.capto/document.json)) { throw "Editor load failed $($p.ExitCode)" }
+      - name: Check signed feed from unpacked Windows host
+        timeout-minutes: 3
+        run: |
+          $p=Start-Process unpack/current/Capto.exe -ArgumentList '--check-update-source' -RedirectStandardError stderr.txt -RedirectStandardOutput stdout.txt -Wait -PassThru
+          Get-Content stdout.txt,stderr.txt
+          if ($p.ExitCode -ne 0) { throw "Unexpected update result $($p.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Capto-private
+          path: |
+            build/windows-gpui/0.1.16/releases/*Portable.zip
+            build/windows-gpui/0.1.16/releases/*-full.nupkg
+            build/windows-gpui/0.1.16/releases/releases.win.json
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+      - name: Verify local upgrade, application restart and tray restore
+        timeout-minutes: 4
+        run: |
+          if (Get-Process Capto,Capto.Editor -ErrorAction SilentlyContinue) { throw "Unexpected pre-existing instance" }
+          python -u prototype/gpui/windows-smoke.py

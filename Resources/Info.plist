@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>Capto</string>
+<key>CFBundleIdentifier</key><string>app.capto.local</string>
+<key>CFBundleName</key><string>Capto</string>
+<key>CFBundleDisplayName</key><string>Capto</string>
+<key>CFBundleIconFile</key><string>AppIcon.icns</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.1.16</string>
+<key>CFBundleVersion</key><string>16</string>
+<key>SUFeedURL</key><string>https://capto.update.kenlao.net/macos/appcast.xml</string>
+<key>SUPublicEDKey</key><string>bRB2RxZPpKQP8fyKjmmbQaFx/4ifN60IsnCt1wXW92Y=</string>
+<key>SURequireSignedFeed</key><true/>
+<key>SUVerifyUpdateBeforeExtraction</key><true/>
+<key>SUEnableAutomaticChecks</key><true/>
+<key>SUAutomaticallyUpdate</key><false/>
+<key>SUAllowsAutomaticUpdates</key><false/>
+<key>SUSendProfileInfo</key><false/>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>LSMultipleInstancesProhibited</key><true/>
+<key>NSScreenCaptureUsageDescription</key><string>只在您啟動速拍或區域錄影時，擷取指定的本機螢幕範圍。</string>
+<key>NSAudioCaptureUsageDescription</key><string>只在您選擇錄製系統聲音時，將系統音訊加入本機區域錄影片。</string>
+<key>NSPrincipalClass</key><string>NSApplication</string>
+<key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeName</key><string>Capto Project</string><key>CFBundleTypeRole</key><string>Editor</string><key>LSItemContentTypes</key><array><string>app.capto.project</string></array><key>LSTypeIsPackage</key><true/></dict><dict><key>CFBundleTypeName</key><string>Image</string><key>CFBundleTypeRole</key><string>Editor</string><key>LSItemContentTypes</key><array><string>public.png</string><string>public.jpeg</string><string>public.tiff</string></array></dict></array>
+<key>UTExportedTypeDeclarations</key><array><dict><key>UTTypeIdentifier</key><string>app.capto.project</string><key>UTTypeDescription</key><string>Capto Editable Project</string><key>UTTypeConformsTo</key><array><string>com.apple.package</string></array><key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>capto</string></array></dict></dict></array>
+</dict></plist>

@@ -1,0 +1,74 @@
+{
+  "crop" : {
+    "height" : 400,
+    "width" : 600,
+    "x" : 100,
+    "y" : 70
+  },
+  "id" : "11111111-2222-3333-4444-555555555555",
+  "jpegBackground" : {
+    "a" : 1,
+    "b" : 1,
+    "g" : 1,
+    "r" : 1
+  },
+  "jpegQuality" : 0.9,
+  "name" : "合成互通",
+  "objects" : [
+    {
+      "id" : "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+      "points" : [
+        {
+          "x" : 40,
+          "y" : 50
+        },
+        {
+          "x" : 240,
+          "y" : 130
+        }
+      ],
+      "stamp" : "✓",
+      "style" : {
+        "color" : {
+          "a" : 1,
+          "b" : 0.43,
+          "g" : 0.16,
+          "r" : 1
+        },
+        "filled" : false,
+        "fontSize" : 32,
+        "width" : 6
+      },
+      "text" : "文字框\n第二行",
+      "tool" : "text"
+    },
+    {
+      "id" : "12345678-1234-1234-1234-1234567890AB",
+      "points" : [
+        {
+          "x" : 15,
+          "y" : 15
+        }
+      ],
+      "stamp" : "✓",
+      "style" : {
+        "color" : {
+          "a" : 1,
+          "b" : 0.43,
+          "g" : 0.16,
+          "r" : 1
+        },
+        "filled" : false,
+        "fontSize" : 32,
+        "width" : 6
+      },
+      "text" : "舊圖章",
+      "tool" : "stamp"
+    }
+  ],
+  "outputHeight" : 600,
+  "outputWidth" : 400,
+  "quarterTurns" : 1,
+  "sourceHeight" : 800,
+  "sourceWidth" : 1200
+}
