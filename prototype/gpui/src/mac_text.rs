@@ -12,6 +12,7 @@ type Create =
 type SetStyle = unsafe extern "C" fn(*mut c_void, f64, u32);
 type SetBackdrop = unsafe extern "C" fn(*mut c_void, *const u8, isize, isize);
 type Release = unsafe extern "C" fn(*mut c_void);
+type PrepareDetach = unsafe extern "C" fn(*mut c_void);
 type Receiver = extern "C" fn(*mut c_void, *const u8, usize);
 type Read = unsafe extern "C" fn(*mut c_void, bool, *mut c_void, Receiver) -> bool;
 type Height = unsafe extern "C" fn(*mut c_void, f64) -> f64;
@@ -24,6 +25,7 @@ pub struct CanvasInput {
     height: Height,
     set_style: SetStyle,
     set_backdrop: SetBackdrop,
+    prepare_detach: PrepareDetach,
     backdrop_key: Cell<(i32, i32, i32, i32, usize)>,
 }
 impl CanvasInput {
@@ -46,6 +48,7 @@ impl CanvasInput {
             let height = *lib.get::<Height>(b"lab_text_height")?;
             let set_style = *lib.get::<SetStyle>(b"lab_text_set_style")?;
             let set_backdrop = *lib.get::<SetBackdrop>(b"lab_text_set_backdrop")?;
+            let prepare_detach = *lib.get::<PrepareDetach>(b"lab_text_prepare_detach")?;
             let pointer = NonNull::new(create(
                 value.as_ptr(),
                 value.len(),
@@ -67,9 +70,14 @@ impl CanvasInput {
                 height,
                 set_style,
                 set_backdrop,
+                prepare_detach,
                 backdrop_key: Cell::new((0, 0, 0, 0, usize::MAX)),
             })
         }
+    }
+    pub fn prepare_for_detach(&self) {
+        // The NativeView still owns the NSScrollView until we leave edit mode.
+        unsafe { (self.prepare_detach)(self.pointer.as_ptr()) }
     }
     pub fn set_style(&self, font: f64, rgb: u32) {
         unsafe { (self.set_style)(self.pointer.as_ptr(), font, rgb) }

@@ -1,9 +1,9 @@
 # Capto 開發說明
 
-## 雙平台統一五區介面與自選顏色（0.1.22）
+## 雙平台統一五區介面與自選顏色（0.1.23）
 
 - **統一向量圖示與 Tooltip（`prototype/gpui/src/icons.rs`）**：所有 11 項標註工具與 24 項操作改由 GPUI `PathBuilder` 統一繪製，移除系統字型相依的 Unicode 符號，並搭配 `TooltipView` 顯示名稱與平台快捷鍵。
-- **五區階層佈局（`prototype/gpui/src/view.rs`）**：原本三條頂列合併為 Zone 1（主操作列 `48px` `#21262F`）與 Zone 2（屬性與變換列 `40px` `#171B22`），搭配 Zone 3 左側純圖示欄（中號 `124px` `#1C212A`）、Zone 4 微點陣畫布區（`#0E1116`）與 Zone 5 底部列（`36px` `#171B22`），各區以 `1px #303846` 邊界線區隔。移除 macOS／Windows 斷點差異（`layout_tests` 驗證 `960 × 600` 全按鈕尺寸皆可容納）。
+- **五區階層佈局與左欄五級視覺尺寸（`prototype/gpui/src/view.rs`、`main.rs`）**：原本三條頂列合併為 Zone 1（主操作列 `44/48/52px` `#21262F`）與精簡 Zone 2（情境與變換列 `34/37/40px` `#171B22`，僅顯示模式條、選取物件動作膠囊或目前工具標示及右側旋轉／調整尺寸），搭配 Zone 3 左側工具／尺寸／色彩欄（`120/132/144px` `#1C212A`）、Zone 4 微點陣畫布區（`#0E1116`）與 Zone 5 底部列（`34/36/38px` `#171B22`），各區以 `1px #303846` 邊界線區隔。所有可調尺寸工具（線寬 `STROKE_LEVELS`、字級 `TEXT_LEVELS`、反白筆寬 `HIGHLIGHT_LEVELS`、像素化強度 `PIXELATE_LEVELS`）改由左欄色彩區上方的 5 級視覺按鈕（`Cmd::SizeLevel(u8)`、`apply_size_level`／`current_size_level`、`mosaic_level_icon`）控制，不顯示數字與單位，既有任意數值專案自動吸附至最近一級；形狀外框／填色切換內嵌於該區塊標題列右側。移除 macOS／Windows 斷點差異（`layout_tests` 驗證 `960 × 600` 全按鈕尺寸容納與 5 級往返）。
 - **自選顏色與畫布吸管（`prototype/gpui/src/color_picker.rs`、`input.rs`）**：以 GPUI `RenderImage`（BGRA 通道排列）生成 2D SV 色盤、360° Hue 條與彩色色環，`TextInput::compact_hex` 提供暗色 `#RRGGBB` 輸入。`Lab::refresh` 快取預乘 RGBA 像素以實現 O(1) 畫布吸管取樣（自動合成於白底）。即時拖曳透過 `self.preview` 預覽，提交時僅建立單步 Undo 並沿用 `style.json`（`(Brush, Vec<u32>)`）儲存。詳細規格與設計圖見 `codex/07-ui-redesign-plan.md`。
 
 - **畫布外觸發、即時擴充預覽與透明文字編輯**：Zone 4 畫布背景直接將完整可視區 bounds 傳給 macOS `set_cursor` 與 Windows `win_cursor::update`，`#view` 全區接收滑鼠按下；`motion()` 於 `Drag::Draw`／`Drag::Change` 預覽即呼叫 `Doc::expand` 並以 `preview_frame` 偏移對齊疊繪，保持原紙張原點不跳動。macOS `CanvasText.swift` 透過 `lab_text_set_backdrop`／`lab_text_set_style` 繪製裁切底圖與同色白邊文字（克服 GPUI `NativeView` 不透明挖空限制），Windows `TextInput::annotation` 採透明底與即時字色；兩端非組字狀態下按 `Esc` 改為 `Commit` 完成文字。`icons.rs` 的圓角矩形改用真圓弧 `r = 6.2` 強化與直角矩形之區分。
@@ -64,6 +64,10 @@ Mac 選單透過事件佇列呼叫編輯器。安裝版沿用 ShortcutPreference
 ## Mac GPUI 畫布文字
 
 native/mac/build.sh 一併編譯舊版 Sources/Capto/InlineTextView.swift 及 CanvasText.swift。GPUI NativeView 持有 NSScrollView，內部的 NSTextView 接收組字、選字、Return 和剪貼簿操作。src/mac_text.rs 經主執行緒同步讀回字串，非同步事件以編輯識別碼排除遲到回呼。組字中略過草稿，明確完成時先 unmarkText。Rust 處理文字標註、復原、專案及輸出。Windows GPUI 使用多行文字框，仍需實機驗證快捷鍵、組字及跨平台成品。
+
+文字完成或取消時，Lab::finish 在釋放 NativeView 前呼叫 lab_text_prepare_detach。AppKit 將可見文字框與底圖暫存於 GPUI 下方，讓 Metal 更新前的開孔仍顯示原像素。新畫布呈現後會直接遮住暫存圖，150 ms 後移除該視圖。它不接收點擊，也不參與輸出。Rust 主程式與 Swift 橋接庫須成對建置。
+
+可執行 `swift prototype/gpui/native/mac/test-text-transition.swift /path/to/Capto.app/Contents/Frameworks/libCaptoLab.dylib`，在離屏視窗比對移除文字框前後的像素、位置、滑鼠穿透及回收。實際螢幕的逐幀呈現須另外驗收。
 
 ## Mac GPUI 介面文案
 

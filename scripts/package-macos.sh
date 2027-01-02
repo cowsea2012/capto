@@ -42,7 +42,7 @@ ET.SubElement(item,f'{{{ns}}}version').text=build
 ET.SubElement(item,f'{{{ns}}}shortVersionString').text=version
 ET.SubElement(item,f'{{{ns}}}minimumSystemVersion').text='14.0'
 ET.SubElement(item,f'{{{ns}}}hardwareRequirements').text='arm64'
-ET.SubElement(item,'description').text='Redesigned editor, custom colors and eyedropper, screen and window previews, and undo across document switches. 全新編輯介面、自選顏色與吸管、螢幕及視窗選擇器，切換工作後可復原。 Apple Development 簽署，尚未公證。'
+ET.SubElement(item,'description').text='Pick from five sizes in the sidebar. Fixes a black flash when finishing text edits on Mac. 左欄新增五級尺寸選擇，修正 Mac 完成文字編輯時的黑閃。 Apple Development 簽署，尚未公證。'
 ET.SubElement(item,'enclosure',{'url':f'{download_base}/{archive.name}','length':str(archive.stat().st_size),'type':'application/octet-stream',f'{{{ns}}}edSignature':signature})
 ET.indent(rss);ET.ElementTree(rss).write(out/'appcast.xml',encoding='utf-8',xml_declaration=True)
 metadata={'version':version,'build':build,'sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),'bytes':archive.stat().st_size,'signature':signature,'publicKey':info['SUPublicEDKey']}

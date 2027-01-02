@@ -2,6 +2,12 @@ import AppKit
 import CoreGraphics
 import PlatformContracts
 
+// AppKit detaches the editor before Metal necessarily presents the canvas
+// that closes its cutout. Keep only pixels behind GPUI, never a second editor.
+@MainActor private final class TextUnderlay: NSImageView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 // GPUI owns the scroll view, its frame and focus. The AppKit text client owns
 // all marked ranges and selection, including the candidate window anchor.
 // Because GPUI's NativeView composites beneath the GPUI surface as an opaque
@@ -63,6 +69,25 @@ import PlatformContracts
     override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { true }
     override func becomeFirstResponder() -> Bool { window?.makeFirstResponder(field) ?? false }
+
+    func prepareForDetach() {
+        let area = bounds.intersection(visibleRect)
+        guard let root = window?.contentView, !area.isEmpty,
+              let bitmap = bitmapImageRepForCachingDisplay(in: area) else { return }
+        cacheDisplay(in: area, to: bitmap)
+        let image = NSImage(size: area.size)
+        image.addRepresentation(bitmap)
+        let cover = TextUnderlay(frame: convert(area, to: root))
+        cover.imageScaling = .scaleAxesIndependently
+        cover.image = image
+        cover.setAccessibilityElement(false)
+        root.addSubview(cover, positioned: .below, relativeTo: nil)
+        // The next opaque canvas frame hides this immediately. The grace period
+        // only bounds retention and never delays the commit or keyboard focus.
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) { [weak cover] in
+            cover?.removeFromSuperview()
+        }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         if let cg = backdropImage, let ctx = NSGraphicsContext.current?.cgContext {
@@ -208,6 +233,13 @@ public func setTextStyle(_ view: UnsafeMutableRawPointer, _ size: Double, _ rgb:
 public func setTextBackdrop(_ view: UnsafeMutableRawPointer, _ rgba: UnsafeRawPointer, _ width: Int, _ height: Int) {
     MainActor.assumeIsolated {
         Unmanaged<CanvasText>.fromOpaque(view).takeUnretainedValue().setBackdrop(rgba: rgba, width: width, height: height)
+    }
+}
+
+@_cdecl("lab_text_prepare_detach")
+public func prepareTextDetach(_ view: UnsafeMutableRawPointer) {
+    MainActor.assumeIsolated {
+        Unmanaged<CanvasText>.fromOpaque(view).takeUnretainedValue().prepareForDetach()
     }
 }
 

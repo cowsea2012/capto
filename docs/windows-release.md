@@ -1,6 +1,6 @@
 # Windows portable 打包與更新
 
-## 0.1.22 GPUI（GitHub Releases）
+## 0.1.23 GPUI（GitHub Releases）
 
 Windows 更新來源與手動下載自 0.1.17 起改用 **GitHub Releases**（`https://github.com/cowsea2012/capto/releases/latest/download` 與 `https://github.com/cowsea2012/capto/releases/latest`）。`VerifiedSource` 支援安全 HTTPS 302 轉址（最多 5 跳、禁止降級至 HTTP 與攜帶憑證），並維持原本的 RSA-PSS／SHA-256 簽章驗證。
 

@@ -47,6 +47,74 @@ const PRESET_COLORS: [(&str, u32); 8] = [
     ("view.black", 0x090b0f),
 ];
 
+const STROKE_LEVELS: [f64; 5] = [3., 6., 10., 16., 24.];
+const TEXT_LEVELS: [f64; 5] = [18., 26., 36., 52., 72.];
+const HIGHLIGHT_LEVELS: [f64; 5] = [4., 6., 9., 13., 18.];
+const PIXELATE_LEVELS: [f64; 5] = [4., 7., 11., 16., 24.];
+
+pub(crate) fn apply_size_level(tool: Tool, level: u8, brush: &mut Brush) {
+    let idx = (level as usize).min(4);
+    match tool {
+        Text | Stamp => brush.font_size = TEXT_LEVELS[idx],
+        Highlight => brush.width = HIGHLIGHT_LEVELS[idx],
+        Pixelate => brush.width = PIXELATE_LEVELS[idx],
+        _ => brush.width = STROKE_LEVELS[idx],
+    }
+}
+
+pub(crate) fn current_size_level(tool: Tool, brush: Brush) -> usize {
+    let (levels, value) = match tool {
+        Text | Stamp => (&TEXT_LEVELS, brush.font_size),
+        Highlight => (&HIGHLIGHT_LEVELS, brush.width),
+        Pixelate => (&PIXELATE_LEVELS, brush.width),
+        _ => (&STROKE_LEVELS, brush.width),
+    };
+    levels
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| {
+            (*a - value)
+                .abs()
+                .partial_cmp(&(*b - value).abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map_or(2, |(i, _)| i)
+}
+
+fn visible_ink(ink: u32) -> u32 {
+    let r = (ink >> 16) & 255;
+    let g = (ink >> 8) & 255;
+    let b = ink & 255;
+    if r + g + b < 90 { 0xc8d4e4 } else { ink }
+}
+
+fn mosaic_level_icon(cells: usize, size_px: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, w, _| {
+            let step = size_px / cells as f32;
+            let light = rgb(0xdce6f5);
+            let dark = rgb(0x526178);
+            for r in 0..cells {
+                for c in 0..cells {
+                    let col = if (r + c) % 2 == 0 { light } else { dark };
+                    w.paint_quad(fill(
+                        Bounds::new(
+                            bounds.origin + point(px(c as f32 * step), px(r as f32 * step)),
+                            size(px(step.ceil()), px(step.ceil())),
+                        ),
+                        col,
+                    ));
+                }
+            }
+        },
+    )
+    .size(px(size_px))
+    .rounded(px(2.5))
+    .overflow_hidden()
+    .flex_none()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum IconTone {
     Normal,
@@ -75,25 +143,26 @@ impl Layout {
     fn new(_width: f32, height: f32, size: u8, _hints: bool) -> Self {
         let step = size.min(2) as f32;
         let header = 44. + step * 4.;
-        let sub = 36. + step * 4.;
+        let sub = 34. + step * 3.;
         let bottom = 34. + step * 2.;
-        let rail = 112. + step * 12.;
+        let rail = 120. + step * 12.;
         let btn_h = 28. + step * 2.;
         let bar_icon = 15. + step * 1.5;
         let tool_icon = 19. + step * 2.5;
         let text = 11.5 + step * 0.5;
         let tile_w = ((rail - 22.) / 2.).floor();
-        let swatch = ((rail - 30. - 15.) / 4.).floor().clamp(16., 21.);
-        let recent_swatch = ((rail - 30. - 12.) / 5.).floor().clamp(14., 18.);
+        let swatch = ((rail - 30. - 12.) / 4.).floor().clamp(16., 20.);
+        let recent_swatch = ((rail - 30. - 12.) / 5.).floor().clamp(14., 17.);
 
-        // Reserve room for rail padding, section labels, divider, and full color card
-        // (active color pill + 2 rows of 4 presets + recent label + 2 rows of 5 recent swatches).
-        let color_card_h = 16. + 28. + (2. * swatch + 5.) + 14. + (2. * recent_swatch + 4.) + 24.;
-        let rail_overhead = 18. + 28. + 1. + 36. + color_card_h;
-        let available = (height - header - sub - bottom - rail_overhead).max(198.);
-        let preferred_h = 38. + step * 6.;
-        let tile_h = preferred_h.min(((available - 28.) / 6.).floor().max(30.));
-        let crop_h = (tile_h - 4.).max(28.);
+        // Reserve room for rail padding, section headings, divider, 5-level size card,
+        // and full color card (active trigger + 2x4 presets + recent label + 2x5 recent swatches).
+        let size_section_h = 17. + 36.;
+        let color_card_h = 14. + 26. + (2. * swatch + 4.) + 12. + (2. * recent_swatch + 3.) + 15.;
+        let rail_overhead = 14. + 26. + 1. + 30. + size_section_h + color_card_h;
+        let available = (height - header - sub - bottom - rail_overhead).max(176.);
+        let preferred_h = 38. + step * 5.;
+        let tile_h = preferred_h.min(((available - 25.) / 6.).floor().max(26.));
+        let crop_h = (tile_h - 2.).max(24.);
 
         Self {
             header,
@@ -283,43 +352,6 @@ impl Lab {
             }
         }
         (out, bw, bh)
-    }
-
-    pub(crate) fn update_slider_drag(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        let b = self.slider_bounds.get();
-        let bw = f32::from(b.size.width);
-        if bw <= 1.0 {
-            return;
-        }
-        let t = ((f32::from(position.x - b.origin.x)) / bw).clamp(0.0, 1.0) as f64;
-        let tool = if self.edit.is_some() {
-            Text
-        } else {
-            self.selected
-                .map(|i| self.page.doc.objects[i].tool)
-                .unwrap_or(self.tool)
-        };
-        match tool {
-            Text | Stamp => {
-                self.brush.font_size = (12.0 + t * 84.0).round().clamp(4.0, 512.0);
-                self.sync_live_text_style(cx);
-            }
-            Pixelate => {
-                self.brush.width = (2.0 + t * 30.0).round().clamp(1.0, 256.0);
-            }
-            _ => {
-                self.brush.width = (1.0 + t * 35.0).round().clamp(1.0, 256.0);
-            }
-        }
-        if let Some(Some((i, _))) = self.slider_drag
-            && i < self.page.doc.objects.len()
-        {
-            let mut copy = self.page.doc.clone();
-            copy.objects[i].style = self.brush;
-            self.preview = Some(copy);
-            self.dirty = true;
-        }
-        cx.notify();
     }
 
     fn cmd_disabled(&self, cmd: Cmd) -> bool {
@@ -1168,33 +1200,8 @@ impl Lab {
                 ));
         }
 
-        // Text edit mode (keeps live font-size controls accessible while typing)
+        // Text edit mode (size & color stay directly accessible in the left rail)
         if self.edit.is_some() {
-            let ink = self.current_ink_rgb();
-            let slider_frac = ((self.brush.font_size - 12.) / 84.).clamp(0., 1.) as f32;
-            let slider_bounds = self.slider_bounds.clone();
-            let slider_w = 82.0f32;
-            let thumb_x = (slider_frac * slider_w).clamp(0., slider_w);
-            let step_btn = |id: &'static str, label: &'static str, cmd: Cmd| {
-                div()
-                    .id(id)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(22.))
-                    .rounded(px(5.))
-                    .bg(rgb(0x242a35))
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(ICON_FG))
-                    .cursor_pointer()
-                    .hover(|v| v.bg(rgb(BG_TILE_HOVER)).text_color(white()))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |s, _, w, cx| s.run(cmd, w, cx)),
-                    )
-                    .child(label)
-            };
             return base
                 .bg(rgb(BG_CONTEXT_MODE))
                 .child(
@@ -1204,88 +1211,13 @@ impl Lab {
                         .text_color(rgb(0x8bc4ff))
                         .child(tr!("view.text_edit")),
                 )
-                .child(bar_sep())
-                .child(
-                    div()
-                        .size(px(14.))
-                        .rounded_full()
-                        .bg(rgb(ink))
-                        .border_1()
-                        .border_color(white()),
-                )
-                .child(quiet(tr!("view.font_size_label")))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(2.))
-                        .p(px(2.))
-                        .rounded(px(7.))
-                        .bg(rgb(0x12161d))
-                        .border_1()
-                        .border_color(rgb(0x2a3240))
-                        .child(step_btn("tw-down", tr!("view.minus"), Weight(-1)))
-                        .child(
-                            div()
-                                .min_w(px(28.))
-                                .text_center()
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(TEXT))
-                                .child(format!("{:.0}", self.brush.font_size)),
-                        )
-                        .child(step_btn("tw-up", tr!("view.plus"), Weight(1))),
-                )
-                .child(
-                    div()
-                        .id("text-prop-slider")
-                        .relative()
-                        .w(px(slider_w))
-                        .h(px(18.))
-                        .flex()
-                        .items_center()
-                        .cursor_pointer()
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|s, e: &MouseDownEvent, _, cx| {
-                                s.slider_drag = Some(None);
-                                s.update_slider_drag(e.position, cx);
-                            }),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .h(px(4.))
-                                .rounded_full()
-                                .bg(rgb(0x28303e))
-                                .overflow_hidden()
-                                .child(
-                                    canvas(move |b, _, _| slider_bounds.set(b), |_, _, _, _| ())
-                                        .size_full(),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(0.))
-                                .top(px(7.))
-                                .w(px(thumb_x))
-                                .h(px(4.))
-                                .rounded_full()
-                                .bg(rgb(BLUE)),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px((thumb_x - 6.).clamp(0., slider_w - 12.)))
-                                .top(px(3.))
-                                .size(px(12.))
-                                .rounded_full()
-                                .bg(white())
-                                .border_2()
-                                .border_color(rgb(BLUE)),
-                        ),
-                )
+                .child(quiet(if self.session.prefs.hide_shortcuts {
+                    tr!("main.editing_text")
+                } else if cfg!(target_os = "macos") {
+                    tr!("main.text_keys")
+                } else {
+                    tr!("main.single_line_keys")
+                }))
                 .child(spacer())
                 .child(self.text_button("btn-txt-cancel", tr!("main.cancel"), Cancel, false, cx))
                 .child(self.text_button("btn-txt-done", tr!("view.done"), Commit, true, cx));
@@ -1295,63 +1227,9 @@ impl Lab {
             .selected
             .map(|i| d.objects[i].tool)
             .unwrap_or(self.tool);
-        let ink = self.current_ink_rgb();
-
-        let (prop_label, prop_val, slider_frac) = match tool {
-            Text | Stamp => (
-                tr!("view.font_size_label"),
-                format!("{:.0}", self.brush.font_size),
-                ((self.brush.font_size - 12.) / 84.).clamp(0., 1.) as f32,
-            ),
-            Pixelate => (
-                tr!("view.strength_label"),
-                format!("{:.0}", self.brush.width * 2.),
-                ((self.brush.width - 2.) / 30.).clamp(0., 1.) as f32,
-            ),
-            Highlight => (
-                tr!("view.pen_width_label"),
-                format!("{:.0}", self.brush.width * 4.),
-                ((self.brush.width - 1.) / 35.).clamp(0., 1.) as f32,
-            ),
-            _ => (
-                tr!("view.line_width_label"),
-                format!("{:.0}", self.brush.width),
-                ((self.brush.width - 1.) / 35.).clamp(0., 1.) as f32,
-            ),
-        };
-
-        let slider_bounds = self.slider_bounds.clone();
-        let slider_w = 82.0f32;
-        let thumb_x = (slider_frac * slider_w).clamp(0., slider_w);
-
-        let step_btn = |id: &'static str, label: &'static str, cmd: Cmd| {
-            let disabled = self.cmd_disabled(cmd);
-            div()
-                .id(id)
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(22.))
-                .rounded(px(5.))
-                .bg(rgb(0x242a35))
-                .text_size(px(13.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(ICON_FG))
-                .when(disabled, |d| d.opacity(0.35))
-                .when(!disabled, |d| {
-                    d.cursor_pointer()
-                        .hover(|v| v.bg(rgb(BG_TILE_HOVER)).text_color(white()))
-                        .active(|v| v.opacity(0.7))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |s, _, w, cx| s.run(cmd, w, cx)),
-                        )
-                })
-                .child(label)
-        };
 
         base
-            // Selected badge
+            // Selected badge + contextual object icon actions (or subtle active tool chip)
             .when(self.selected.is_some(), |r| {
                 r.child(
                     div()
@@ -1367,138 +1245,8 @@ impl Lab {
                         .whitespace_nowrap()
                         .child(tr_format!("view.selected_badge", tool_name(tool))),
                 )
-            })
-            // Tool width / font size / strength controls + draggable mini slider
-            .when(!matches!(tool, Select | Crop), |r| {
-                let dot_sz = (6. + slider_frac * 8.).clamp(6., 14.);
-                r.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(7.))
-                        .child(
-                            div()
-                                .size(px(20.))
-                                .rounded_full()
-                                .bg(rgb(0x10141a))
-                                .border_1()
-                                .border_color(rgb(BORDER_PILL))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    div()
-                                        .size(px(dot_sz))
-                                        .when(tool == Pixelate, |d| {
-                                            d.rounded(px(2.)).bg(rgb(MUTED))
-                                        })
-                                        .when(tool != Pixelate, |d| d.rounded_full().bg(rgb(ink))),
-                                ),
-                        )
-                        .child(quiet(prop_label))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(2.))
-                                .p(px(2.))
-                                .rounded(px(7.))
-                                .bg(rgb(0x12161d))
-                                .border_1()
-                                .border_color(rgb(0x2a3240))
-                                .child(step_btn("w-down", tr!("view.minus"), Weight(-1)))
-                                .child(
-                                    div()
-                                        .min_w(px(28.))
-                                        .text_center()
-                                        .text_size(px(12.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(rgb(TEXT))
-                                        .child(prop_val),
-                                )
-                                .child(step_btn("w-up", tr!("view.plus"), Weight(1))),
-                        )
-                        .child(
-                            div()
-                                .id("prop-slider")
-                                .relative()
-                                .w(px(slider_w))
-                                .h(px(18.))
-                                .flex()
-                                .items_center()
-                                .cursor_pointer()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|s, e: &MouseDownEvent, _, cx| {
-                                        if s.session.running() {
-                                            return;
-                                        }
-                                        let orig =
-                                            s.selected.map(|i| (i, s.page.doc.objects[i].style));
-                                        s.slider_drag = Some(orig);
-                                        s.update_slider_drag(e.position, cx);
-                                    }),
-                                )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .h(px(4.))
-                                        .rounded_full()
-                                        .bg(rgb(0x28303e))
-                                        .overflow_hidden()
-                                        .child(
-                                            canvas(
-                                                move |b, _, _| slider_bounds.set(b),
-                                                |_, _, _, _| (),
-                                            )
-                                            .size_full(),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .left(px(0.))
-                                        .top(px(7.))
-                                        .w(px(thumb_x))
-                                        .h(px(4.))
-                                        .rounded_full()
-                                        .bg(rgb(BLUE)),
-                                )
-                                .child(
-                                    div()
-                                        .absolute()
-                                        .left(px((thumb_x - 6.).clamp(0., slider_w - 12.)))
-                                        .top(px(3.))
-                                        .size(px(12.))
-                                        .rounded_full()
-                                        .bg(white())
-                                        .border_2()
-                                        .border_color(rgb(BLUE)),
-                                ),
-                        ),
-                )
-            })
-            // Fill toggle for shapes (icon-only)
-            .when(
-                matches!(tool, Rectangle | RoundedRectangle | Ellipse),
-                |r| {
-                    r.child(pill_group().child(self.icon_button(
-                        "btn-fill",
-                        if self.brush.filled {
-                            Icon::FillSolid
-                        } else {
-                            Icon::FillHollow
-                        },
-                        tr!("view.fill"),
-                        Fill,
-                        IconTone::Normal,
-                        cx,
-                    )))
-                },
-            )
-            // Selected object contextual icon actions
-            .when(self.selected.is_some(), |r| {
-                r.child(bar_sep()).child(
+                .child(bar_sep())
+                .child(
                     pill_group()
                         .child(self.icon_button(
                             "btn-dup",
@@ -1533,6 +1281,22 @@ impl Lab {
                             IconTone::Danger,
                             cx,
                         )),
+                )
+            })
+            .when(self.selected.is_none(), |r| {
+                r.child(
+                    div()
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded(px(6.))
+                        .bg(rgba(0x5ea9ff16))
+                        .border_1()
+                        .border_color(rgba(0x5ea9ff36))
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(0x8fc4ff))
+                        .whitespace_nowrap()
+                        .child(tool_name(tool)),
                 )
             })
             .child(spacer())
@@ -1605,8 +1369,8 @@ impl Lab {
 
         let custom_trigger = div()
             .id("btn-custom-color")
-            .h(px(28.))
-            .px(px(6.))
+            .h(px(26.))
+            .px(px(5.))
             .rounded(px(7.))
             .bg(rgb(if self.picker.open { 0x24344b } else { 0x202632 }))
             .border_1()
@@ -1627,7 +1391,7 @@ impl Lab {
             )
             .child(
                 div()
-                    .size(px(14.))
+                    .size(px(13.))
                     .flex_none()
                     .rounded_full()
                     .bg(rgb(active_rgb))
@@ -1652,7 +1416,7 @@ impl Lab {
                         let _ = w.paint_image(b, b, Default::default(), wheel_img, 0, false);
                     },
                 )
-                .size(px(15.))
+                .size(px(14.))
                 .flex_none(),
             );
 
@@ -1660,8 +1424,8 @@ impl Lab {
             .w_full()
             .flex()
             .flex_col()
-            .gap(px(7.))
-            .p(px(7.))
+            .gap(px(5.))
+            .p(px(6.))
             .rounded(px(11.))
             .bg(rgb(BG_CARD))
             .border_1()
@@ -1673,7 +1437,7 @@ impl Lab {
                     .flex()
                     .flex_wrap()
                     .justify_center()
-                    .gap(px(5.))
+                    .gap(px(4.))
                     .w_full()
                     .children(PRESET_COLORS.map(|(k, c)| {
                         self.swatch_dot(
@@ -1708,6 +1472,160 @@ impl Lab {
                 ))
             });
 
+        let style_tool = if self.edit.is_some() {
+            Text
+        } else {
+            self.selected
+                .and_then(|i| self.page.doc.objects.get(i).map(|m| m.tool))
+                .unwrap_or(self.tool)
+        };
+        let has_size = !matches!(style_tool, Select | Crop);
+        let is_shape = matches!(style_tool, Rectangle | RoundedRectangle | Ellipse);
+        let active_level = current_size_level(style_tool, self.brush);
+        let ink_vis = visible_ink(active_rgb);
+        let size_heading_label = match style_tool {
+            Text | Stamp => tr!("view.font_size_label"),
+            Highlight => tr!("view.pen_width_label"),
+            Pixelate => tr!("view.strength_label"),
+            Select | Crop => tr!("view.size_heading"),
+            _ => tr!("view.line_width_label"),
+        };
+
+        let size_header = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .h(px(17.))
+            .px(px(2.))
+            .child(rail_heading(size_heading_label).px(px(1.)))
+            .when(is_shape, |h| {
+                let disabled = self.session.running();
+                let hollow_on = !self.brush.filled;
+                let fill_btn = |id: &'static str, kind: Icon, tip: &'static str, selected: bool| {
+                    div()
+                        .id(id)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .w(px(18.))
+                        .h(px(15.))
+                        .rounded(px(4.))
+                        .bg(rgb(if selected { BG_ACTIVE } else { BG_CARD }))
+                        .when(!disabled, |d| {
+                            d.cursor_pointer()
+                                .hover(|v| v.bg(rgb(BG_TILE_HOVER)))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |s, _, w, cx| {
+                                        if !selected {
+                                            s.run(Fill, w, cx)
+                                        }
+                                    }),
+                                )
+                        })
+                        .tooltip(make_tooltip(tip, None))
+                        .child(icon(kind, 11., if selected { 0xffffff } else { MUTED }))
+                };
+                h.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .p(px(1.))
+                        .rounded(px(6.))
+                        .bg(rgb(BG_CARD))
+                        .border_1()
+                        .border_color(rgb(0x2a313e))
+                        .child(fill_btn(
+                            "shape-hollow",
+                            Icon::FillHollow,
+                            tr!("view.outline"),
+                            hollow_on,
+                        ))
+                        .child(fill_btn(
+                            "shape-solid",
+                            Icon::FillSolid,
+                            tr!("view.fill"),
+                            !hollow_on,
+                        )),
+                )
+            });
+
+        let size_card = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .p(px(3.))
+            .rounded(px(10.))
+            .bg(rgb(BG_CARD))
+            .border_1()
+            .border_color(rgb(0x2a313e))
+            .when(!has_size || self.session.running(), |d| d.opacity(0.32))
+            .children((0u8..5).map(|lv| {
+                let idx = lv as usize;
+                let selected = has_size && idx == active_level;
+                let disabled = !has_size || self.session.running();
+                let glyph: AnyElement = match style_tool {
+                    Text | Stamp => {
+                        let fs = [9.5, 11.5, 13.5, 16.0, 18.5][idx];
+                        div()
+                            .text_size(px(fs))
+                            .line_height(px(fs + 2.))
+                            .font_weight(FontWeight::EXTRA_BOLD)
+                            .text_color(rgb(if selected { ink_vis } else { ICON_FG }))
+                            .child("A")
+                            .into_any_element()
+                    }
+                    Highlight => {
+                        let h = [4.0, 7.0, 10.0, 14.0, 18.0][idx];
+                        let hi_rgba = (ink_vis << 8) | if selected { 0xd8 } else { 0x99 };
+                        div()
+                            .w(px(11.))
+                            .h(px(h))
+                            .rounded(px(2.5))
+                            .bg(rgba(hi_rgba))
+                            .into_any_element()
+                    }
+                    Pixelate => {
+                        let cells = [6usize, 5, 4, 3, 2][idx];
+                        mosaic_level_icon(cells, 14.).into_any_element()
+                    }
+                    _ => {
+                        let d = [4.5, 6.5, 9.0, 12.0, 15.0][idx];
+                        div()
+                            .size(px(d))
+                            .rounded_full()
+                            .bg(rgb(if has_size { ink_vis } else { SUBTLE }))
+                            .into_any_element()
+                    }
+                };
+                div()
+                    .id(SharedString::from(format!("size-lv-{lv}")))
+                    .flex_1()
+                    .h(px(28.))
+                    .rounded(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(rgb(if selected { BG_ACTIVE } else { BG_CARD }))
+                    .border_1()
+                    .border_color(rgb(if selected { BORDER_ACTIVE } else { BG_CARD }))
+                    .when(!disabled, |d| {
+                        d.cursor_pointer()
+                            .hover(move |v| {
+                                v.bg(rgb(if selected { BG_ACTIVE } else { BG_TILE_HOVER }))
+                                    .border_color(rgb(BLUE))
+                            })
+                            .active(|v| v.opacity(0.7))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |s, _, w, cx| s.run(SizeLevel(lv), w, cx)),
+                            )
+                    })
+                    .child(glyph)
+            }));
+
         div()
             .id("rail")
             .flex()
@@ -1715,8 +1633,8 @@ impl Lab {
             .flex_none()
             .w(px(ui.rail))
             .px(px(8.))
-            .py(px(9.))
-            .gap(px(7.))
+            .py(px(7.))
+            .gap(px(5.))
             .bg(rgb(BG_RAIL))
             .border_r_1()
             .border_color(rgb(BORDER_ZONE))
@@ -1736,6 +1654,8 @@ impl Lab {
                 },
             ))
             .child(div().w_full().h(px(1.)).bg(rgb(0x2d3543)))
+            .child(size_header)
+            .child(size_card)
             .child(rail_heading(tr!("view.color_heading")))
             .child(color_card)
     }
@@ -2289,10 +2209,6 @@ impl Render for Lab {
                         s.update_picker_drag(e.position, cx);
                         return;
                     }
-                    if s.slider_drag.is_some() {
-                        s.update_slider_drag(e.position, cx);
-                        return;
-                    }
                     #[cfg(windows)]
                     if let Some(start) = s.session.drag_start {
                         let delta = e.position - start;
@@ -2410,27 +2326,52 @@ impl Render for Lab {
 
 #[cfg(test)]
 mod layout_tests {
-    use super::Layout;
+    use super::{Layout, apply_size_level, current_size_level};
+    use crate::model::{Brush, Tool};
     #[test]
     fn unified_five_zone_layout_fits_smallest_editor() {
         for hints in [true, false] {
             for n in 0..=2 {
                 let ui = Layout::new(960., 600., n, hints);
+                let size_section_h = 17. + 36.;
                 let color_card_h =
-                    16. + 28. + (2. * ui.swatch + 5.) + 14. + (2. * ui.recent_swatch + 4.) + 24.;
-                let rail_height =
-                    18. + 28. + 1. + 36. + 5. * ui.tile_h + ui.crop_h + 25. + color_card_h;
+                    14. + 26. + (2. * ui.swatch + 4.) + 12. + (2. * ui.recent_swatch + 3.) + 15.;
+                let rail_height = 14.
+                    + 26.
+                    + 1.
+                    + 30.
+                    + 5. * ui.tile_h
+                    + ui.crop_h
+                    + 25.
+                    + size_section_h
+                    + color_card_h;
                 assert!(
                     rail_height <= 600. - ui.top() - ui.bottom + 1.0,
                     "rail_height={rail_height} exceeded available={} for size={n}",
                     600. - ui.top() - ui.bottom
                 );
                 assert!(ui.rail - 16. >= 2. * ui.tile_w + 5.);
-                assert!(ui.rail - 30. >= 4. * ui.swatch + 15.);
+                assert!(ui.rail - 30. >= 4. * ui.swatch + 12.);
                 assert!(ui.rail - 30. >= 5. * ui.recent_swatch + 12.);
                 assert!(ui.btn_h >= 28.);
-                assert!(ui.tile_h >= 30.);
+                assert!(ui.tile_h >= 26.);
             }
         }
+    }
+    #[test]
+    fn five_level_size_roundtrips_for_all_tool_categories() {
+        for tool in [Tool::Arrow, Tool::Text, Tool::Highlight, Tool::Pixelate] {
+            for lv in 0u8..5 {
+                let mut b = Brush::default();
+                apply_size_level(tool, lv, &mut b);
+                assert_eq!(current_size_level(tool, b), lv as usize);
+            }
+        }
+        // Arbitrary legacy project size maps cleanly to the nearest level.
+        let legacy = Brush {
+            font_size: 73.0,
+            ..Default::default()
+        };
+        assert_eq!(current_size_level(Tool::Text, legacy), 4);
     }
 }

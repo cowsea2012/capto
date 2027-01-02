@@ -43,7 +43,7 @@ enum Cmd {
     Native(session::NativeAction),
     Pick(Tool),
     Color(u32),
-    Weight(i8),
+    SizeLevel(u8),
     Fill,
     Undo,
     Redo,
@@ -127,8 +127,6 @@ struct Lab {
     raster_version: usize,
     preview_frame: (f32, f32, u32, u32),
     picker: color_picker::ColorPicker,
-    slider_bounds: Rc<Cell<Bounds<Pixels>>>,
-    slider_drag: Option<Option<(usize, Brush)>>,
     dirty: bool,
     status: String,
     serial: usize,
@@ -193,8 +191,6 @@ impl Lab {
             raster_version: 0,
             preview_frame: (0., 0., 0, 0),
             picker: Default::default(),
-            slider_bounds: Default::default(),
-            slider_drag: None,
             dirty: true,
             status: if pristine {
                 tr!("main.draw_arrow")
@@ -419,6 +415,10 @@ impl Lab {
                 self.selected = (!deleted).then_some(index);
             } else {
                 self.checkpoint(None);
+            }
+            #[cfg(target_os = "macos")]
+            if let Some(edit) = &self.edit {
+                edit.input.prepare_for_detach();
             }
             self.edit = None;
             self.dirty = true;
@@ -692,15 +692,13 @@ impl Lab {
             return;
         }
         cx.notify();
-        if self.edit.is_some() && matches!(cmd, Color(_) | Weight(_)) {
+        if self.edit.is_some() && matches!(cmd, Color(_) | SizeLevel(_)) {
             if self.picker.open || self.picker.eyedropper {
                 self.close_color_picker(true, w, cx);
             }
             match cmd {
                 Color(c) => self.brush.color = Ink::rgb(c),
-                Weight(n) => {
-                    self.brush.font_size = (self.brush.font_size + n as f64 * 4.).clamp(4., 512.)
-                }
+                SizeLevel(lv) => view::apply_size_level(Text, lv, &mut self.brush),
                 _ => {}
             }
             self.sync_live_text_style(cx);
@@ -744,19 +742,12 @@ impl Lab {
                     _ => tr!("main.draw_help"),
                 })
             }
-            Color(_) | Weight(_) | Fill => {
+            Color(_) | SizeLevel(_) | Fill => {
                 let tool = self.selected.map_or(self.tool, |i| d.objects[i].tool);
                 match cmd {
                     Color(c) => self.brush.color = Ink::rgb(c),
                     Fill => self.brush.filled = !self.brush.filled,
-                    Weight(n) => {
-                        if tool == Text || tool == Stamp {
-                            self.brush.font_size =
-                                (self.brush.font_size + n as f64 * 4.).clamp(4., 512.)
-                        } else {
-                            self.brush.width = (self.brush.width + n as f64).clamp(1., 256.)
-                        }
-                    }
+                    SizeLevel(lv) => view::apply_size_level(tool, lv, &mut self.brush),
                     _ => {}
                 }
                 if let Some(i) = self.selected {
@@ -1324,25 +1315,6 @@ impl Lab {
         if self.picker.drag.is_some() {
             self.update_picker_drag(e.position, cx);
             self.picker.drag = None;
-            return;
-        }
-        if let Some(orig) = self.slider_drag.take() {
-            self.update_slider_drag(e.position, cx);
-            self.preview = None;
-            self.dirty = true;
-            if let Some((i, orig_brush)) = orig
-                && i < self.page.doc.objects.len()
-                && self.brush != orig_brush
-            {
-                let mut m = self.page.doc.objects[i].clone();
-                m.style = self.brush;
-                self.apply(i, m);
-            }
-            if !self.failed {
-                self.remember_style();
-                self.note(tr!("main.style_applied"));
-            }
-            cx.notify();
             return;
         }
         self.motion(e.position, cx);
