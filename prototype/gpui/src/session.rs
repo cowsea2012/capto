@@ -32,6 +32,8 @@ pub enum NativeAction {
     #[cfg(windows)]
     BindTool(Tool),
     Settings,
+    #[cfg(target_os = "macos")]
+    MenuBar,
     ShortcutHints,
     Privacy,
     Reveal,
@@ -87,6 +89,9 @@ pub struct Preferences {
     pub no_shadow: bool,
     #[serde(default)]
     pub hide_shortcuts: bool,
+    #[cfg(target_os = "macos")]
+    #[serde(default)]
+    pub show_menu_bar: bool,
     #[cfg_attr(target_os = "macos", serde(skip))]
     #[serde(default)]
     pub tool_keys: Vec<(Tool, String)>,
@@ -207,6 +212,8 @@ impl Session {
             capture_key: &keys[0],
             stop_key: &keys[1],
             hide_shortcuts: self.prefs.hide_shortcuts,
+            #[cfg(target_os = "macos")]
+            show_menu_bar: self.prefs.show_menu_bar,
         };
         self.bridge.as_mut().is_some_and(|b| b.send(&cmd).is_ok())
     }
@@ -255,6 +262,8 @@ impl Lab {
             capture_key: "",
             stop_key: "",
             hide_shortcuts: false,
+            #[cfg(target_os = "macos")]
+            show_menu_bar: false,
         };
         if !self
             .session
@@ -478,6 +487,12 @@ impl Lab {
             return;
         }
         match action {
+            #[cfg(target_os = "macos")]
+            MenuBar => {
+                self.session.prefs.show_menu_bar = !self.session.prefs.show_menu_bar;
+                self.session.send("hints");
+                self.persist_settings();
+            }
             ShortcutHints => {
                 self.session.prefs.hide_shortcuts = !self.session.prefs.hide_shortcuts;
                 #[cfg(target_os = "macos")]
@@ -993,6 +1008,11 @@ mod tests {
             serde_json::from_str(r#"{"keys":["A","B"],"no_shadow":true,"hide_shortcuts":true}"#)
                 .unwrap();
         assert!(!prefs.chinese && prefs.button_size == 0);
+        #[cfg(target_os = "macos")]
+        {
+            assert!(!prefs.show_menu_bar && !Preferences::default().show_menu_bar);
+            prefs.show_menu_bar = true;
+        }
         prefs.chinese = true;
         assert_eq!(prefs.reduce_motion, None);
         prefs.button_size = 2;
@@ -1002,6 +1022,8 @@ mod tests {
         assert!(
             loaded.chinese && loaded.button_size == 2 && loaded.hide_shortcuts && loaded.no_shadow
         );
+        #[cfg(target_os = "macos")]
+        assert!(loaded.show_menu_bar);
         assert_eq!(loaded.keys, ["A", "B"]);
         assert_eq!(loaded.reduce_motion, Some(true));
     }
@@ -1046,6 +1068,8 @@ mod tests {
             capture_key: "X",
             stop_key: "Z",
             hide_shortcuts: false,
+            #[cfg(target_os = "macos")]
+            show_menu_bar: false,
         };
         let v = serde_json::to_value(cmd).unwrap();
         assert_eq!(v["captureKey"], "X");

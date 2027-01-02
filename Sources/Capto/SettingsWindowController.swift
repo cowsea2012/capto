@@ -114,7 +114,7 @@ extension Tool {
     private func generalPane() -> SettingsPane {
         login.target = self; login.action = #selector(changeLogin)
         return SettingsPane(title: MacText.choose("General", "一般"), subtitle: MacText.choose("Manage startup and local preferences.", "設定 Capto 的啟動與本機使用方式。"), groups: [
-            SettingsGroup(title: MacText.choose("Startup", "啟動"), views: [login, SettingsPane.note(MacText.choose("Capto stays in the menu bar when you close the editor.", "關閉編輯器視窗後，Capto 仍會留在選單列。"))]),
+            SettingsGroup(title: MacText.choose("Startup", "啟動"), views: [login, SettingsPane.note(MacText.choose("Capto keeps running when you close the editor.", "關閉編輯器視窗後，Capto 仍會在背景執行。"))]),
             SettingsGroup(title: MacText.choose("Permissions", "權限"), views: [SettingsPane.note(MacText.choose("Screen recording permission is required for capture and recording.", "截圖及錄影需要 macOS 螢幕錄製權限。")), SettingsActionButton(MacText.choose("Open Screen Recording Settings", "開啟螢幕錄製權限設定"), action: actions.openPermissions)])
         ])
     }

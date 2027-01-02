@@ -274,7 +274,16 @@ impl Lab {
             ))
             .child(rule())
             .child(row(tr!("settings.size"), tr!("settings.size_hint"), sizes));
-        let behavior = group()
+        let behavior = group();
+        #[cfg(target_os = "macos")]
+        let behavior = behavior
+            .child(row(
+                tr!("settings.menu_bar"),
+                tr!("settings.menu_bar_hint"),
+                self.toggle_control(N::MenuBar, prefs.show_menu_bar, cx),
+            ))
+            .child(rule());
+        let behavior = behavior
             .child(row(
                 tr!("settings.hints"),
                 tr!("settings.hints_hint"),

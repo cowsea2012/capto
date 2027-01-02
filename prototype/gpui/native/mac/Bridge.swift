@@ -34,6 +34,7 @@ private struct Command: Decodable {
     let captureKey: String
     let stopKey: String
     let hideShortcuts: Bool?
+    let showMenuBar: Bool?
 }
 // GPUI registers a cursor rect covering the whole window. Set the drawing
 // cursor after dispatch instead of competing with that rect in a sibling view.
@@ -155,8 +156,6 @@ private struct Command: Decodable {
         if let colors = UserDefaults.standard.data(forKey:"recentAnnotationColors") { send("legacyColors",colors) }
         _ = updater
         #endif
-        item = NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
-        item?.button?.toolTip = name
         if let path = Bundle.main.path(forResource:"Capture", ofType:"wav") {
             sound = NSSound(contentsOfFile:path, byReference:false)
         }
@@ -350,9 +349,19 @@ private struct Command: Decodable {
             send("exportReady", data)
         }
     }
+    private func setMenuBarVisible(_ visible: Bool) {
+        if visible && item == nil {
+            item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            item?.button?.toolTip = name
+        } else if !visible, let current = item {
+            NSStatusBar.system.removeStatusItem(current)
+            item = nil
+        }
+    }
     func menu() {
+        guard let item else { return }
         let m = NSMenu()
-        item?.button?.title = finalizing ? badge + " …" : recording ? "🔴 " + badge : badge
+        item.button?.title = finalizing ? badge + " …" : recording ? "🔴 " + badge : badge
         func add(_ label:String, _ action:String) {
             let shortcut = hideShortcuts ? nil : (action == "quit" ? MacText.quitKey : menuKeys[action])
             let title = label + (shortcut.map { "    " + $0 } ?? "")
@@ -375,7 +384,7 @@ private struct Command: Decodable {
         add(pending == nil ? MacText.checkUpdates : MacText.resumeUpdate, "updates")
         #endif
         add(String(format:MacText.quitApp,name),"quit")
-        item?.menu = m
+        item.menu = m
     }
     @objc func invoke(_ sender:NSMenuItem) {
         #if CAPTO_INSTALLED
@@ -466,6 +475,7 @@ private struct Command: Decodable {
         case "hints":
             hideShortcuts = cmd.hideShortcuts ?? false
             capture.hideShortcuts = hideShortcuts
+            setMenuBarVisible(cmd.showMenuBar ?? false)
             menu()
         case "keys":
             do { try register(cmd); send("keys") } catch { text("conflict",error.localizedDescription) }

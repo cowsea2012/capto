@@ -277,6 +277,8 @@
   "settings.medium": "Medium",
   "settings.large": "Large",
   "settings.behavior": "Interaction",
+  "settings.menu_bar": "Show Capto in the menu bar",
+  "settings.menu_bar_hint": "Hiding it keeps global shortcuts active.",
   "settings.hints": "Show shortcut hints",
   "settings.hints_hint": "Display key combinations beside tools and commands.",
   "settings.motion_hint": "Limit transitions and animated feedback.",

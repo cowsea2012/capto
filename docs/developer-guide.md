@@ -1,6 +1,10 @@
 # Capto 開發說明
 
-## 雙平台統一五區介面與自選顏色（0.1.23）
+## macOS GPUI 選單列偏好
+
+Mac 的 capture.json 以 show_menu_bar 保存顯示偏好，缺欄位預設 false。原生端啟動時不建立 NSStatusItem。ready 和切換偏好時由 hints 命令傳送 showMenuBar，Bridge 按需建立或移除項目。語言、錄影和更新狀態只刷新現有項目。主選單、登入啟動和全域鍵獨立。Lab（app.capto.gpui.lab）和安裝版（app.capto.local）分開儲存，Windows 系統匣不變。
+
+## 雙平台統一五區介面與自選顏色（0.1.24）
 
 - **統一向量圖示與 Tooltip（`prototype/gpui/src/icons.rs`）**：所有 11 項標註工具與 24 項操作改由 GPUI `PathBuilder` 統一繪製，移除系統字型相依的 Unicode 符號，並搭配 `TooltipView` 顯示名稱與平台快捷鍵。
 - **五區階層佈局與左欄五級視覺尺寸（`prototype/gpui/src/view.rs`、`main.rs`）**：原本三條頂列合併為 Zone 1（主操作列 `44/48/52px` `#21262F`）與精簡 Zone 2（情境與變換列 `34/37/40px` `#171B22`，僅顯示模式條、選取物件動作膠囊或目前工具標示及右側旋轉／調整尺寸），搭配 Zone 3 左側工具／尺寸／色彩欄（`120/132/144px` `#1C212A`）、Zone 4 微點陣畫布區（`#0E1116`）與 Zone 5 底部列（`34/36/38px` `#171B22`），各區以 `1px #303846` 邊界線區隔。所有可調尺寸工具（線寬 `STROKE_LEVELS`、字級 `TEXT_LEVELS`、反白筆寬 `HIGHLIGHT_LEVELS`、像素化強度 `PIXELATE_LEVELS`）改由左欄色彩區上方的 5 級視覺按鈕（`Cmd::SizeLevel(u8)`、`apply_size_level`／`current_size_level`、`mosaic_level_icon`）控制，不顯示數字與單位，既有任意數值專案自動吸附至最近一級；形狀外框／填色切換內嵌於該區塊標題列右側。移除 macOS／Windows 斷點差異（`layout_tests` 驗證 `960 × 600` 全按鈕尺寸容納與 5 級往返）。

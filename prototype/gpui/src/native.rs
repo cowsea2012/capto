@@ -20,6 +20,8 @@ pub struct Command<'a> {
     pub audio: bool,
     pub shadows: bool,
     pub hide_shortcuts: bool,
+    #[cfg(target_os = "macos")]
+    pub show_menu_bar: bool,
     pub directory: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drag_path: Option<PathBuf>,
