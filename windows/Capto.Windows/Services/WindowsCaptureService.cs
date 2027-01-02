@@ -53,11 +53,17 @@ public sealed class WindowsCaptureService : ICaptureService
             await Task.Delay(180, ct);
             if (mode == CaptureMode.FullScreen)
             {
-                Native.GetCursorPos(out var cursor);
-                var monitor = Native.MonitorFromPoint(cursor, 2);
-                var info = new Native.MonitorInfo { Size = Marshal.SizeOf<Native.MonitorInfo>() };
-                if (!Native.GetMonitorInfo(monitor, ref info)) throw Native.Error("無法讀取螢幕座標。");
-                return CaptureScreen(info.Monitor);
+                var displays = System.Windows.Forms.Screen.AllScreens.DistinctBy(s => s.Bounds).ToArray();
+                var chosen = await SelectDisplay(displays, ct);
+                if (chosen is not { } picked) return null;
+                await Task.Delay(180, ct);
+                return CaptureScreen(new Native.Rect
+                {
+                    Left = picked.Left,
+                    Top = picked.Top,
+                    Right = picked.Right,
+                    Bottom = picked.Bottom
+                });
             }
             var screens = System.Windows.Forms.Screen.AllScreens.Select(s => s.Bounds).Distinct().ToArray();
             return await SelectRegion(screens, r=>CaptureBitmap(new Native.Rect {
@@ -201,31 +207,464 @@ public sealed class WindowsCaptureService : ICaptureService
         }
     }
 
+    internal static async Task<System.Drawing.Rectangle?> SelectDisplay(
+        System.Windows.Forms.Screen[] screens, CancellationToken ct)
+    {
+        if (screens.Length == 0) throw new IOException("找不到可擷取的螢幕。");
+        var done = new TaskCompletionSource<System.Drawing.Rectangle?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var overlays = new List<DisplayHighlightOverlay>();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(35) };
+        void Cancel() => done.TrySetResult(null);
+        void SyncFromCursor()
+        {
+            if (done.Task.IsCompleted) return;
+            Native.GetCursorPos(out var pt);
+            var active = overlays.FirstOrDefault(o => o.DisplayBounds.Contains(pt.X, pt.Y)) ?? overlays[0];
+            foreach (var o in overlays) o.SetHighlighted(o == active);
+        }
+        try
+        {
+            bool multi = screens.Length > 1;
+            for (int i = 0; i < screens.Length; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var s = screens[i];
+                var label = Chinese ? $"顯示器 {i + 1}" : $"Display {i + 1}";
+                var overlay = new DisplayHighlightOverlay(s.Bounds, label, multi);
+                overlay.Hovered += () => { foreach (var o in overlays) o.SetHighlighted(o == overlay); };
+                overlay.Selected += () => done.TrySetResult(overlay.DisplayBounds);
+                overlay.Cancelled += Cancel;
+                overlay.Closed += (_, _) => Cancel();
+                overlays.Add(overlay);
+            }
+            using var registration = ct.Register(Cancel);
+            foreach (var o in overlays) o.Show();
+            SyncFromCursor();
+            timer.Tick += (_, _) => SyncFromCursor();
+            timer.Start();
+            return await done.Task;
+        }
+        finally
+        {
+            timer.Stop();
+            foreach (var o in overlays) if (o.IsVisible) o.Close();
+        }
+    }
+
+    sealed class DisplayHighlightOverlay : Window
+    {
+        public System.Drawing.Rectangle DisplayBounds { get; }
+        readonly DisplayHighlightVisual visual;
+        public event Action? Hovered, Selected, Cancelled;
+        public DisplayHighlightOverlay(System.Drawing.Rectangle bounds, string label, bool multi)
+        {
+            DisplayBounds = bounds;
+            ShowActivated = false;
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
+            Topmost = true;
+            Cursor = Cursors.Hand;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            visual = new DisplayHighlightVisual(label, bounds.Width, bounds.Height, multi);
+            Content = visual;
+            void Place() => Native.SetWindowPos(new WindowInteropHelper(this).Handle, new nint(-1), bounds.Left, bounds.Top, bounds.Width, bounds.Height, 0x0010);
+            SourceInitialized += (_, _) => Place();
+            Loaded += (_, _) => Place();
+            MouseEnter += (_, _) => Hovered?.Invoke();
+            MouseMove += (_, _) => Hovered?.Invoke();
+            MouseLeftButtonDown += (_, e) => { e.Handled = true; Selected?.Invoke(); };
+            MouseRightButtonDown += (_, e) => { e.Handled = true; Cancelled?.Invoke(); };
+            PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Escape) { e.Handled = true; Cancelled?.Invoke(); }
+                else if (e.Key == Key.Enter) { e.Handled = true; Selected?.Invoke(); }
+            };
+        }
+        public void SetHighlighted(bool value)
+        {
+            if (visual.Highlighted == value) return;
+            visual.Highlighted = value;
+            visual.InvalidateVisual();
+            if (value) Activate();
+        }
+    }
+
+    sealed class DisplayHighlightVisual(string label, int pixelWidth, int pixelHeight, bool multi) : FrameworkElement
+    {
+        public bool Highlighted { get; set; }
+        protected override void OnRender(DrawingContext dc)
+        {
+            var rect = new Rect(0, 0, ActualWidth, ActualHeight);
+            if (Highlighted)
+            {
+                var accent = Color.FromRgb(77, 163, 255);
+                dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(18, accent.R, accent.G, accent.B)), null, rect);
+                dc.DrawRectangle(null, new Pen(new SolidColorBrush(accent), 6), new Rect(3, 3, Math.Max(0, ActualWidth - 6), Math.Max(0, ActualHeight - 6)));
+                dc.DrawRectangle(null, new Pen(new SolidColorBrush(Color.FromArgb(115, 255, 255, 255)), 1), new Rect(7, 7, Math.Max(0, ActualWidth - 14), Math.Max(0, ActualHeight - 14)));
+                var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+                var title = new FormattedText($"{label} · {pixelWidth} × {pixelHeight} px",
+                    System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                    new Typeface(new FontFamily("Microsoft JhengHei UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal),
+                    15, new SolidColorBrush(Color.FromRgb(238, 242, 248)), dpi);
+                var subText = multi
+                    ? (Chinese ? "點擊擷取此螢幕 · 移動滑鼠切換螢幕 · Esc 取消" : "Click to capture this screen · Move pointer to switch · Esc to cancel")
+                    : (Chinese ? "點擊擷取此螢幕 · Esc 取消" : "Click to capture this screen · Esc to cancel");
+                var sub = new FormattedText(subText,
+                    System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                    new Typeface("Microsoft JhengHei UI"), 12, new SolidColorBrush(Color.FromRgb(163, 182, 207)), dpi);
+                var pillW = Math.Max(title.Width, sub.Width) + 44;
+                var pillH = title.Height + sub.Height + 26;
+                var pill = new Rect((ActualWidth - pillW) / 2, 40, pillW, pillH);
+                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(236, 23, 27, 34)), new Pen(new SolidColorBrush(accent), 1.5), pill, 13, 13);
+                dc.DrawText(title, new Point(pill.X + (pill.Width - title.Width) / 2, pill.Y + 11));
+                dc.DrawText(sub, new Point(pill.X + (pill.Width - sub.Width) / 2, pill.Y + 15 + title.Height));
+            }
+            else
+            {
+                dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(84, 0, 0, 0)), null, rect);
+            }
+        }
+    }
+
+    static BitmapSource? TryCaptureWindowThumbnail(nint hwnd)
+    {
+        try
+        {
+            if (!Native.IsWindow(hwnd) || Native.IsIconic(hwnd)) return null;
+            if (Native.GetWindowDisplayAffinity(hwnd, out var affinity) && affinity != 0) return null;
+            if (!Native.GetWindowRect(hwnd, out var bounds) || bounds.Width <= 30 || bounds.Height <= 30) return null;
+            var screen = Native.GetDC(0);
+            if (screen == 0) return null;
+            try
+            {
+                var full = ReadPixels(screen, bounds.Width, bounds.Height, hdc => Native.PrintWindow(hwnd, hdc, 2), rejectBlank: true);
+                BitmapSource cropped = full;
+                if (Native.DwmGetWindowAttribute(hwnd, 9, out Native.Rect frame, Marshal.SizeOf<Native.Rect>()) == 0)
+                {
+                    var x = Math.Max(0, frame.Left - bounds.Left);
+                    var y = Math.Max(0, frame.Top - bounds.Top);
+                    var width = Math.Min(frame.Width, bounds.Width - x);
+                    var height = Math.Min(frame.Height, bounds.Height - y);
+                    if (width > 0 && height > 0) cropped = new CroppedBitmap(full, new Int32Rect(x, y, width, height));
+                }
+                double ratio = Math.Min(440.0 / cropped.PixelWidth, 270.0 / cropped.PixelHeight);
+                if (ratio < 1.0)
+                {
+                    var scaled = new TransformedBitmap(cropped, new ScaleTransform(ratio, ratio));
+                    // Cache only the small preview, not a transform retaining the full desktop bitmap.
+                    var preview = new CachedBitmap(scaled, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+                    preview.Freeze();
+                    return preview;
+                }
+                cropped.Freeze();
+                return cropped;
+            }
+            finally { Native.ReleaseDC(0, screen); }
+        }
+        catch { return null; }
+    }
+
+    internal static int MoveThumbnail(int index, int count, int columns, Key key)
+    {
+        if (index < 0 || index >= count || columns < 1) return -1;
+        int delta = key switch { Key.Left => -1, Key.Right => 1, Key.Up => -columns, Key.Down => columns, _ => 0 };
+        return Math.Clamp(index + delta, 0, count - 1);
+    }
+
     sealed class WindowPicker : Window
     {
-        readonly ListBox list = new() { DisplayMemberPath = nameof(WindowEntry.Title), MinHeight = 260 };
-        public nint Selected => (list.SelectedItem as WindowEntry)?.Handle ?? 0;
+        readonly List<WindowEntry> allEntries = [];
+        readonly WrapPanel grid = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(16) };
+        readonly Dictionary<nint, Border> cards = [];
+        readonly Dictionary<nint, Image> thumbImages = [];
+        readonly Dictionary<nint, BitmapSource> thumbCache = [];
+        readonly TextBox searchBox = new();
+        readonly TextBlock countLabel = new();
+        readonly TextBlock footerSummary = new();
+        readonly Button captureBtn = new();
+        readonly CancellationTokenSource thumbCts = new();
+        public nint Selected { get; private set; }
+
         public WindowPicker(Window owner)
         {
-            Owner = owner; Title = Chinese?"選擇視窗速拍":"Select window"; Width = 480; Height = 400; WindowStartupLocation = WindowStartupLocation.CenterOwner;
-            var panel = new DockPanel { Margin = new Thickness(16) };
-            var button = new Button { Content = Chinese?"擷取選取視窗":"Capture selected window", Padding = new Thickness(14, 8, 14, 8), Margin = new Thickness(0, 12, 0, 0) };
-            button.Click += (_, _) => { if (Selected != 0) DialogResult = true; };
-            DockPanel.SetDock(button, Dock.Bottom); panel.Children.Add(button); panel.Children.Add(list); Content = panel;
+            Owner = owner;
+            Title = Chinese ? "選擇要速拍的視窗" : "Select a window";
+            Width = Math.Min(920, SystemParameters.WorkArea.Width);
+            Height = Math.Min(620, SystemParameters.WorkArea.Height);
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Background = new SolidColorBrush(Color.FromRgb(20, 24, 32));
+            Foreground = new SolidColorBrush(Color.FromRgb(238, 242, 248));
+
             Native.EnumWindows((hwnd, _) =>
             {
                 Native.GetWindowThreadProcessId(hwnd, out var pid);
                 if (pid == Environment.ProcessId || !Native.IsWindowVisible(hwnd) || Native.IsIconic(hwnd)) return true;
                 if (Native.DwmGetWindowAttributeInt(hwnd, 14, out var cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
-                var title = new StringBuilder(512); Native.GetWindowText(hwnd, title, title.Capacity);
-                if (title.Length > 0) list.Items.Add(new WindowEntry(hwnd, title.ToString()));
+                var titleBuf = new StringBuilder(512);
+                Native.GetWindowText(hwnd, titleBuf, titleBuf.Capacity);
+                if (titleBuf.Length == 0) return true;
+                if (!Native.GetWindowRect(hwnd, out var rect) || rect.Width <= 30 || rect.Height <= 30) return true;
+                string procName = "";
+                try { procName = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName; } catch { }
+                allEntries.Add(new WindowEntry(hwnd, string.IsNullOrWhiteSpace(procName) ? "App" : procName, titleBuf.ToString(), rect.Width, rect.Height));
                 return true;
             }, 0);
-            list.MouseDoubleClick += (_, _) => { if (Selected != 0) DialogResult = true; };
-            PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
+
+            if (allEntries.Count > 0) Selected = allEntries[0].Handle;
+
+            var root = new DockPanel();
+
+            // Header
+            var header = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(33, 38, 47)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(48, 56, 70)),
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                Padding = new Thickness(18, 12, 18, 12)
+            };
+            var headerRow = new DockPanel();
+            var titleBlock = new TextBlock
+            {
+                Text = Chinese ? "選擇要速拍的視窗" : "Select Window",
+                FontSize = 15,
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            countLabel.Foreground = new SolidColorBrush(Color.FromRgb(143, 184, 242));
+            countLabel.FontSize = 12;
+            countLabel.Margin = new Thickness(10, 0, 0, 0);
+            countLabel.VerticalAlignment = VerticalAlignment.Center;
+
+            searchBox.Width = 240;
+            searchBox.Height = 28;
+            searchBox.Padding = new Thickness(8, 4, 8, 4);
+            searchBox.Background = new SolidColorBrush(Color.FromRgb(19, 23, 31));
+            searchBox.Foreground = new SolidColorBrush(Color.FromRgb(238, 242, 248));
+            searchBox.BorderBrush = new SolidColorBrush(Color.FromRgb(56, 66, 84));
+            searchBox.CaretBrush = Brushes.White;
+            searchBox.ToolTip = Chinese ? "搜尋 App 或視窗名稱" : "Search app or window title";
+            searchBox.TextChanged += (_, _) => RebuildGrid();
+            DockPanel.SetDock(searchBox, Dock.Right);
+
+            headerRow.Children.Add(searchBox);
+            headerRow.Children.Add(titleBlock);
+            headerRow.Children.Add(countLabel);
+            header.Child = headerRow;
+            DockPanel.SetDock(header, Dock.Top);
+            root.Children.Add(header);
+
+            // Footer
+            var footer = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(33, 38, 47)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(48, 56, 70)),
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                Padding = new Thickness(18, 12, 18, 12)
+            };
+            var footerRow = new DockPanel();
+            captureBtn.Content = Chinese ? "擷取視窗" : "Capture Window";
+            captureBtn.Padding = new Thickness(16, 6, 16, 6);
+            captureBtn.Margin = new Thickness(8, 0, 0, 0);
+            captureBtn.Background = new SolidColorBrush(Color.FromRgb(77, 163, 255));
+            captureBtn.Foreground = new SolidColorBrush(Color.FromRgb(8, 24, 43));
+            captureBtn.FontWeight = FontWeights.Bold;
+            captureBtn.BorderThickness = new Thickness(0);
+            captureBtn.Click += (_, _) => { if (Selected != 0) DialogResult = true; };
+
+            var cancelBtn = new Button
+            {
+                Content = Chinese ? "取消" : "Cancel",
+                Padding = new Thickness(14, 6, 14, 6),
+                Background = new SolidColorBrush(Color.FromRgb(40, 47, 59)),
+                Foreground = new SolidColorBrush(Color.FromRgb(230, 236, 245)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(58, 68, 84))
+            };
+            cancelBtn.Click += (_, _) => Close();
+
+            DockPanel.SetDock(captureBtn, Dock.Right);
+            DockPanel.SetDock(cancelBtn, Dock.Right);
+            footerSummary.Foreground = new SolidColorBrush(Color.FromRgb(152, 165, 184));
+            footerSummary.FontSize = 12;
+            footerSummary.TextTrimming = TextTrimming.CharacterEllipsis;
+            footerSummary.VerticalAlignment = VerticalAlignment.Center;
+            footerRow.Children.Add(captureBtn);
+            footerRow.Children.Add(cancelBtn);
+            footerRow.Children.Add(footerSummary);
+            footer.Child = footerRow;
+            DockPanel.SetDock(footer, Dock.Bottom);
+            root.Children.Add(footer);
+
+            // Scrollable 3-column thumbnail grid
+            var scroller = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = grid
+            };
+            root.Children.Add(scroller);
+            Content = root;
+
+            RebuildGrid();
+            Loaded += (_, _) => StartThumbnails();
+            Closed += (_, _) => thumbCts.Cancel();
+            PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Escape) { e.Handled = true; Close(); }
+                else if (e.Key == Key.Enter && Selected != 0) { e.Handled = true; DialogResult = true; }
+                else if (!searchBox.IsKeyboardFocusWithin && e.Key is Key.Left or Key.Right or Key.Up or Key.Down
+                         && cards.TryGetValue(Selected, out var current))
+                {
+                    var columns = Math.Max(1, (int)(grid.ActualWidth / (current.Width + current.Margin.Right)));
+                    var next = MoveThumbnail(grid.Children.IndexOf(current), grid.Children.Count, columns, e.Key);
+                    if (next < 0) return;
+                    var card = (Border)grid.Children[next];
+                    Select((nint)card.Tag);
+                    card.BringIntoView();
+                    e.Handled = true;
+                }
+            };
+        }
+
+        void StartThumbnails()
+        {
+            var token = thumbCts.Token;
+            var handles = allEntries.Select(e => e.Handle).ToArray();
+            _ = Task.Run(() =>
+            {
+                Parallel.ForEach(handles, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = token }, hwnd =>
+                {
+                    if (token.IsCancellationRequested) return;
+                    var img = TryCaptureWindowThumbnail(hwnd);
+                    if (img == null || token.IsCancellationRequested) return;
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        thumbCache[hwnd] = img;
+                        if (thumbImages.TryGetValue(hwnd, out var target)) target.Source = img;
+                    });
+                });
+            }, token);
+        }
+
+        void RebuildGrid()
+        {
+            grid.Children.Clear();
+            cards.Clear();
+            thumbImages.Clear();
+            var q = (searchBox.Text ?? "").Trim();
+            var items = string.IsNullOrEmpty(q)
+                ? allEntries
+                : allEntries.Where(e => e.AppName.Contains(q, StringComparison.OrdinalIgnoreCase) || e.Title.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+
+            if (!items.Any(i => i.Handle == Selected)) Selected = items.FirstOrDefault()?.Handle ?? 0;
+            countLabel.Text = Chinese ? $"{items.Count} 個視窗" : $"{items.Count} windows";
+
+            foreach (var entry in items)
+            {
+                var card = new Border
+                {
+                    Tag = entry.Handle,
+                    Focusable = true,
+                    Width = 264,
+                    Height = 198,
+                    Margin = new Thickness(0, 0, 14, 14),
+                    CornerRadius = new CornerRadius(11),
+                    Padding = new Thickness(10),
+                    Cursor = Cursors.Hand
+                };
+                var stack = new StackPanel();
+                var stage = new Border
+                {
+                    Height = 132,
+                    CornerRadius = new CornerRadius(8),
+                    Background = new SolidColorBrush(Color.FromRgb(14, 17, 22)),
+                    ClipToBounds = true
+                };
+                var img = new Image { Stretch = Stretch.Uniform, Margin = new Thickness(4) };
+                if (thumbCache.TryGetValue(entry.Handle, out var cached)) img.Source = cached;
+                thumbImages[entry.Handle] = img;
+                stage.Child = img;
+                stack.Children.Add(stage);
+
+                var topRow = new DockPanel { Margin = new Thickness(0, 8, 0, 0) };
+                var dim = new TextBlock
+                {
+                    Text = $"{entry.Width} × {entry.Height}",
+                    FontSize = 10.5,
+                    Foreground = new SolidColorBrush(Color.FromRgb(140, 154, 175)),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                DockPanel.SetDock(dim, Dock.Right);
+                var app = new TextBlock
+                {
+                    Text = entry.AppName,
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(Color.FromRgb(238, 242, 248)),
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                };
+                topRow.Children.Add(dim);
+                topRow.Children.Add(app);
+                stack.Children.Add(topRow);
+
+                stack.Children.Add(new TextBlock
+                {
+                    Text = entry.Title,
+                    FontSize = 11.5,
+                    Foreground = new SolidColorBrush(Color.FromRgb(152, 165, 184)),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+                card.Child = stack;
+                card.MouseLeftButtonDown += (_, e) =>
+                {
+                    card.Focus();
+                    Select(entry.Handle);
+                    if (e.ClickCount >= 2 && Selected != 0) DialogResult = true;
+                };
+                card.MouseEnter += (_, _) => ApplyCardStyle(entry.Handle, hovered: true);
+                card.MouseLeave += (_, _) => ApplyCardStyle(entry.Handle, hovered: false);
+                cards[entry.Handle] = card;
+                ApplyCardStyle(entry.Handle, hovered: false);
+                grid.Children.Add(card);
+            }
+            UpdateFooter(items);
+        }
+
+        void Select(nint handle)
+        {
+            var prev = Selected;
+            Selected = handle;
+            if (prev != 0) ApplyCardStyle(prev, hovered: false);
+            ApplyCardStyle(handle, hovered: false);
+            UpdateFooter(allEntries);
+        }
+
+        void ApplyCardStyle(nint handle, bool hovered)
+        {
+            if (!cards.TryGetValue(handle, out var card)) return;
+            bool selected = handle == Selected;
+            card.Background = new SolidColorBrush(selected
+                ? Color.FromRgb(29, 51, 80)
+                : hovered ? Color.FromRgb(40, 48, 62) : Color.FromRgb(32, 37, 46));
+            card.BorderBrush = new SolidColorBrush(selected
+                ? Color.FromRgb(77, 163, 255)
+                : hovered ? Color.FromRgb(81, 97, 120) : Color.FromRgb(48, 56, 70));
+            card.BorderThickness = new Thickness(selected ? 2 : 1);
+        }
+
+        void UpdateFooter(IReadOnlyList<WindowEntry> entries)
+        {
+            var active = entries.FirstOrDefault(e => e.Handle == Selected);
+            footerSummary.Text = active != null
+                ? $"{active.AppName} — {active.Title}  ({active.Width} × {active.Height})"
+                : (Chinese ? "點兩下縮圖或按 Enter 直接擷取" : "Double-click a thumbnail or press Enter to capture");
+            captureBtn.IsEnabled = Selected != 0;
         }
     }
-    sealed record WindowEntry(nint Handle, string Title);
+    sealed record WindowEntry(nint Handle, string AppName, string Title, int Width, int Height);
 
     internal sealed class RegionOverlay : Window
     {

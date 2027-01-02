@@ -194,6 +194,43 @@ final class RegionView: NSView {
         return picker
     }
 
+    /// Removes any transparent or shadow-padding outer margins from single-window
+    /// captures so the window fills the canvas edge-to-edge with no white border.
+    static func trimWindowMargins(_ image: CGImage) -> CGImage {
+        let w = image.width, h = image.height
+        guard w > 2, h > 2 else { return image }
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        let space = CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &bytes,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return image }
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+        let threshold: UInt8 = 24
+        var minX = w, minY = h, maxX = -1, maxY = -1
+        for y in 0..<h {
+            let row = y * w * 4
+            for x in 0..<w {
+                if bytes[row + x * 4 + 3] >= threshold {
+                    if x < minX { minX = x }
+                    if x > maxX { maxX = x }
+                    if y < minY { minY = y }
+                    if y > maxY { maxY = y }
+                }
+            }
+        }
+        guard maxX >= minX, maxY >= minY else { return image }
+        let crop = CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+        if Int(crop.width) == w && Int(crop.height) == h { return image }
+        return image.cropping(to: crop) ?? image
+    }
+
     private func captureImage(_ request: CaptureRequest) async throws -> ImageAsset {
         let content=try await SCShareableContent.excludingDesktopWindows(false,onScreenWindowsOnly:true)
         var screen=NSScreen.screens.first{$0.frame.contains(NSEvent.mouseLocation)} ?? NSScreen.main!
@@ -211,37 +248,34 @@ final class RegionView: NSView {
         }
         let filter: SCContentFilter
         var rect: CGRect?
+        var selectedWindowFrame: CGRect?
         if request.mode == .window {
             let windows=content.windows.filter{$0.owningApplication?.processID != ProcessInfo.processInfo.processIdentifier && $0.windowLayer == 0 && $0.frame.width>30 && $0.frame.height>30}
             guard !windows.isEmpty else { throw ServiceError.unavailable(MacText.noWindow) }
-            let picker = Self.sourcePicker(windows.map {
-                ($0.windowID, String(format:MacText.windowLabel,$0.owningApplication?.applicationName ?? MacText.application,$0.title ?? MacText.untitledWindow))
-            }, width: 430)
-            let alert=NSAlert(); alert.messageText=MacText.chooseWindow; alert.informativeText=MacText.windowHelp; alert.accessoryView=picker; alert.addButton(withTitle:MacText.capture); alert.addButton(withTitle:MacText.cancel)
-            guard alert.runModal() == .alertFirstButtonReturn else { throw ServiceError.cancelled }
-            guard let id = picker.selectedItem?.representedObject as? UInt32,
-                  let selected = windows.first(where: { $0.windowID == id }) else {
+            let id = try await selectWindow(windows)
+            guard let selected = windows.first(where: { $0.windowID == id }) else {
                 throw ServiceError.unavailable(MacText.windowGone)
             }
+            selectedWindowFrame = selected.frame
             filter = SCContentFilter(desktopIndependentWindow: selected)
         } else {
-            if request.mode == .display && content.displays.count>1 {
-                let picker = Self.sourcePicker(content.displays.map { display in
-                    let name = NSScreen.screens.first {
+            if request.mode == .display {
+                let entries: [DisplayHighlightPicker.Entry] = content.displays.compactMap { display in
+                    guard let matched = NSScreen.screens.first(where: {
                         ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == display.displayID
-                    }?.localizedName ?? MacText.display
-                    return (display.displayID, String(format:MacText.displayLabel,name,display.width,display.height))
-                }, width: 380)
-                if let item = picker.itemArray.first(where: { ($0.representedObject as? UInt32) == displayID }) {
-                    picker.select(item)
+                    }) else { return nil }
+                    return .init(
+                        id: display.displayID,
+                        name: matched.localizedName,
+                        pixelWidth: display.width,
+                        pixelHeight: display.height,
+                        frame: matched.frame,
+                        screen: matched
+                    )
                 }
-                let alert=NSAlert(); alert.messageText=MacText.chooseDisplay; alert.accessoryView=picker; alert.addButton(withTitle:MacText.capture); alert.addButton(withTitle:MacText.cancel)
-                guard alert.runModal() == .alertFirstButtonReturn else { throw ServiceError.cancelled }
-                guard let selected = picker.selectedItem?.representedObject as? UInt32 else {
-                    throw ServiceError.unavailable(MacText.invalidDisplay)
-                }
-                displayID = selected
-                screen=NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID } ?? screen
+                guard !entries.isEmpty else { throw ServiceError.unavailable(MacText.noDisplay) }
+                displayID = try await selectDisplay(entries)
+                screen = NSScreen.screens.first { ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID } ?? screen
             }
             guard let display=content.displays.first(where:{$0.displayID == displayID}) else { throw ServiceError.unavailable(MacText.displayGone) }
             let own=content.applications.filter{$0.processID == ProcessInfo.processInfo.processIdentifier}
@@ -249,12 +283,26 @@ final class RegionView: NSView {
             if request.mode == .region { rect=try await selectRegion(screen) }
         }
         let config=Self.configuration(for:request)
-        let scale=Double(filter.pointPixelScale), area=rect ?? filter.contentRect
-        config.width=max(1,Int((area.width*scale).rounded())); config.height=max(1,Int((area.height*scale).rounded()))
-        if let rect { config.sourceRect=rect }
+        let scale=Double(filter.pointPixelScale)
+        if request.mode == .window {
+            // Single-window capture fills the canvas cleanly without shadow/white padding.
+            config.ignoreShadowsSingleWindow = true
+            config.scalesToFit = true
+            let area = selectedWindowFrame ?? filter.contentRect
+            config.width = max(1, Int((area.width * scale).rounded()))
+            config.height = max(1, Int((area.height * scale).rounded()))
+        } else {
+            let area = rect ?? filter.contentRect
+            config.width = max(1, Int((area.width * scale).rounded()))
+            config.height = max(1, Int((area.height * scale).rounded()))
+            if let rect { config.sourceRect = rect }
+        }
         // Allow overlay/picker dismissal to reach the compositor before requesting the frame.
         try await Task.sleep(nanoseconds:180_000_000)
-        let cg=try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:config)
+        var cg=try await SCScreenshotManager.captureImage(contentFilter:filter,configuration:config)
+        if request.mode == .window {
+            cg = Self.trimWindowMargins(cg)
+        }
         return .init(data:try ImageCodec.encode(cg),width:cg.width,height:cg.height,scale:scale)
     }
     /// Allows selection on any connected screen without capturing or touching the clipboard.
@@ -304,6 +352,30 @@ final class RegionView: NSView {
             NSApp.activate(ignoringOtherApps:true); window.makeKeyAndOrderFront(nil); window.makeFirstResponder(view)
         }
     }
+    private func selectDisplay(_ entries: [DisplayHighlightPicker.Entry]) async throws -> UInt32 {
+        try await withCheckedThrowingContinuation { continuation in
+            let picker = DisplayHighlightPicker(entries: entries, hideShortcuts: hideShortcuts) { [weak self] id in
+                self?.displayPicker = nil
+                if let id { continuation.resume(returning: id) }
+                else { continuation.resume(throwing: ServiceError.cancelled) }
+            }
+            displayPicker = picker
+            picker.present()
+        }
+    }
+    private func selectWindow(_ windows: [SCWindow]) async throws -> UInt32 {
+        try await withCheckedThrowingContinuation { continuation in
+            let picker = WindowThumbnailPicker(windows: windows) { [weak self] id in
+                self?.windowPicker = nil
+                if let id { continuation.resume(returning: id) }
+                else { continuation.resume(throwing: ServiceError.cancelled) }
+            }
+            windowPicker = picker
+            picker.present()
+        }
+    }
     private var overlay: NSWindow?
     private var recordingPicker: RecordingRegionPicker?
+    private var displayPicker: DisplayHighlightPicker?
+    private var windowPicker: WindowThumbnailPicker?
 }

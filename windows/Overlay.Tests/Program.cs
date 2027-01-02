@@ -23,6 +23,21 @@ static class Program
     }
     static async Task Exercise(Application app)
     {
+        if (Capture.MoveThumbnail(1, 5, 3, Key.Down) != 4 ||
+            Capture.MoveThumbnail(4, 5, 2, Key.Up) != 2 ||
+            Capture.MoveThumbnail(0, 1, 3, Key.Left) != 0 ||
+            Capture.MoveThumbnail(-1, 0, 3, Key.Right) != -1)
+            throw new Exception("Window thumbnail navigation failed");
+        using (var stop = new CancellationTokenSource())
+        {
+            var before = app.Windows.Count;
+            var pending = Capture.SelectDisplay(System.Windows.Forms.Screen.AllScreens, stop.Token);
+            if (app.Windows.Count <= before) throw new Exception("Display picker did not open");
+            stop.Cancel();
+            if (await pending != null || app.Windows.Count != before)
+                throw new Exception("Cancelled display picker left an overlay");
+        }
+        Console.WriteLine("Window thumbnail navigation and display overlay cancellation passed");
         ScreenRect[] screens=[new(0,0,320,240),new(-400,-80,400,300)];
         Capture.RegionOverlay[] Visible()=>app.Windows.OfType<Capture.RegionOverlay>().Where(w=>w.IsVisible).ToArray();
         BitmapSource Frame(ScreenRect rect)

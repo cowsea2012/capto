@@ -1,5 +1,15 @@
 # Capto 開發說明
 
+## 雙平台統一五區介面與自選顏色（0.1.22）
+
+- **統一向量圖示與 Tooltip（`prototype/gpui/src/icons.rs`）**：所有 11 項標註工具與 24 項操作改由 GPUI `PathBuilder` 統一繪製，移除系統字型相依的 Unicode 符號，並搭配 `TooltipView` 顯示名稱與平台快捷鍵。
+- **五區階層佈局（`prototype/gpui/src/view.rs`）**：原本三條頂列合併為 Zone 1（主操作列 `48px` `#21262F`）與 Zone 2（屬性與變換列 `40px` `#171B22`），搭配 Zone 3 左側純圖示欄（中號 `124px` `#1C212A`）、Zone 4 微點陣畫布區（`#0E1116`）與 Zone 5 底部列（`36px` `#171B22`），各區以 `1px #303846` 邊界線區隔。移除 macOS／Windows 斷點差異（`layout_tests` 驗證 `960 × 600` 全按鈕尺寸皆可容納）。
+- **自選顏色與畫布吸管（`prototype/gpui/src/color_picker.rs`、`input.rs`）**：以 GPUI `RenderImage`（BGRA 通道排列）生成 2D SV 色盤、360° Hue 條與彩色色環，`TextInput::compact_hex` 提供暗色 `#RRGGBB` 輸入。`Lab::refresh` 快取預乘 RGBA 像素以實現 O(1) 畫布吸管取樣（自動合成於白底）。即時拖曳透過 `self.preview` 預覽，提交時僅建立單步 Undo 並沿用 `style.json`（`(Brush, Vec<u32>)`）儲存。詳細規格與設計圖見 `codex/07-ui-redesign-plan.md`。
+
+- **畫布外觸發、即時擴充預覽與透明文字編輯**：Zone 4 畫布背景直接將完整可視區 bounds 傳給 macOS `set_cursor` 與 Windows `win_cursor::update`，`#view` 全區接收滑鼠按下；`motion()` 於 `Drag::Draw`／`Drag::Change` 預覽即呼叫 `Doc::expand` 並以 `preview_frame` 偏移對齊疊繪，保持原紙張原點不跳動。macOS `CanvasText.swift` 透過 `lab_text_set_backdrop`／`lab_text_set_style` 繪製裁切底圖與同色白邊文字（克服 GPUI `NativeView` 不透明挖空限制），Windows `TextInput::annotation` 採透明底與即時字色；兩端非組字狀態下按 `Esc` 改為 `Commit` 完成文字。`icons.rs` 的圓角矩形改用真圓弧 `r = 6.2` 強化與直角矩形之區分。
+
+- **跨螢幕高亮外框、無白邊視窗速拍與無彈窗切換（Mac＋Windows）**：macOS 新增 `Sources/MacPlatform/CapturePickers.swift`（`DisplayHighlightPicker` 沿用每屏獨立 `.nonactivatingPanel` 搭配追蹤區與全域滑鼠位置輪詢；`WindowThumbnailPicker` 採深色 3 欄卡片式 `NSPanel` 與 `withTaskGroup` 並行縮圖）。單視窗擷取統一採 `selected.frame`、`ignoreShadowsSingleWindow = true`、`scalesToFit = true` 並於輸出前執行 `MacCapture.trimWindowMargins(_:)` 裁除殘餘透明邊界，避免白邊。GPUI `Lab::switch` 移除 `w.prompt` 確認彈窗，與 `paste()` 共用 `replacements.paste` 自動保存恢復點與 4 秒「過往工作」藍點脈動回饋，支援 `⌘Z`／`Ctrl+Z` 跨切換復原。Windows 於 `windows/Capto.Windows/Services/WindowsCaptureService.cs` 同步實作透明 WPF `DisplayHighlightOverlay` 與深色 3 欄非同步 `PrintWindow` 縮圖 `WindowPicker`。
+
 ## 0.1.21 獨立設定頁
 
 `prototype/gpui/src/settings.rs` 定義四個分頁。Session.settings 以 Option 保存目前分頁，None 為編輯器。主視窗沿用同一個 Lab，開啟前結束有效的文字編輯並停用畫布游標，設定期間隔離編輯快捷鍵，保留文件、選取和復原歷史。Esc 優先取消按鍵錄製，否則返回畫布。設定頁可用 Tab、Shift+Tab 移動焦點。

@@ -7,7 +7,7 @@ use gpui::{
     EntityInputHandler, FocusHandle, Focusable, GlobalElementId, KeyBinding, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, Pixels, Point, ShapedLine,
     SharedString, Style, TextRun, UTF16Selection, UnderlineStyle, Window, actions, div, fill, hsla,
-    point, prelude::*, px, relative, rgb, rgba, size, white,
+    point, prelude::*, px, relative, rgb, rgba, size,
 };
 
 use unicode_segmentation::*;
@@ -39,6 +39,10 @@ pub struct TextInput {
     selection_reversed: bool,
     pub marked_range: Option<Range<usize>>,
     multiline: bool,
+    dark: bool,
+    transparent: bool,
+    ink_color: Option<u32>,
+    font_px: Option<f32>,
     last_layout: Vec<Row>,
     last_text: SharedString,
     last_bounds: Option<Bounds<Pixels>>,
@@ -197,26 +201,46 @@ impl TextInput {
         let Some(bounds) = self.last_bounds else {
             return 0;
         };
-        let i = (f32::from(position.y - bounds.top()) / 30.) as usize;
+        let row_h = self.row_height();
+        let i = (f32::from(position.y - bounds.top()) / row_h) as usize;
         let Some(row) = self.last_layout.get(i).or_else(|| self.last_layout.last()) else {
             return 0;
         };
         row.start + row.line.closest_index_for_x(position.x - row.origin.x)
     }
 
+    fn row_height(&self) -> f32 {
+        if self.dark {
+            20.
+        } else if let Some(f) = self.font_px {
+            (f * 1.25).clamp(18., 90.)
+        } else {
+            30.
+        }
+    }
+
     #[cfg(windows)]
     pub fn height(&self) -> f32 {
-        self.rows() as f32 * 30. + 10.
+        self.rows() as f32 * self.row_height() + 10.
     }
     fn rows(&self) -> usize {
         (1 + self.content.matches('\n').count()).min(6)
     }
 
     #[cfg(windows)]
-    pub fn annotation(text: String, cx: &mut Context<Self>) -> Self {
+    pub fn annotation(text: String, font_px: f32, color: u32, cx: &mut Context<Self>) -> Self {
         let mut input = Self::preset(text, cx);
         input.multiline = true;
+        input.transparent = true;
+        input.ink_color = Some(color);
+        input.font_px = Some(font_px);
         input
+    }
+    #[cfg(windows)]
+    pub fn set_annotation_style(&mut self, font_px: f32, color: u32, cx: &mut Context<Self>) {
+        self.font_px = Some(font_px);
+        self.ink_color = Some(color);
+        cx.notify();
     }
     #[cfg(windows)]
     pub fn newline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -516,10 +540,24 @@ impl Element for TextElement {
         let content = input.content.clone();
         let selected_range = input.selected_range.clone();
         let cursor = input.cursor_offset();
+        let dark = input.dark;
+        let transparent = input.transparent;
+        let row_h = input.row_height();
         let style = window.text_style();
 
         let (display_text, text_color) = if content.is_empty() {
-            (input.placeholder.clone(), hsla(0., 0., 0., 0.2))
+            (
+                input.placeholder.clone(),
+                if dark {
+                    hsla(0., 0., 1., 0.32)
+                } else if transparent {
+                    let mut c = style.color;
+                    c.a = 0.45;
+                    c
+                } else {
+                    hsla(0., 0., 0., 0.2)
+                },
+            )
         } else {
             (content, style.color)
         };
@@ -579,19 +617,27 @@ impl Element for TextElement {
                 let x = line.x_for_index(local(cursor));
                 let origin = point(
                     bounds.left() - (x - bounds.size.width + px(3.)).max(px(0.)),
-                    bounds.top() + px(30. * (i - first) as f32),
+                    bounds.top() + px(row_h * (i - first) as f32),
                 );
                 if selected_range.is_empty() && (start..=end).contains(&cursor) {
                     caret = Some(fill(
-                        Bounds::new(origin + point(x, px(0.)), size(px(2.), px(30.))),
-                        gpui::blue(),
+                        Bounds::new(origin + point(x, px(0.)), size(px(2.), px(row_h))),
+                        if dark {
+                            rgb(0x5ea9ff).into()
+                        } else {
+                            gpui::blue()
+                        },
                     ));
                 } else if selected_range.start < end && selected_range.end > start {
                     let left = line.x_for_index(local(selected_range.start));
                     let right = line.x_for_index(local(selected_range.end));
                     selection.push(fill(
-                        Bounds::new(origin + point(left, px(0.)), size(right - left, px(30.))),
-                        rgba(0x3311ff30),
+                        Bounds::new(origin + point(left, px(0.)), size(right - left, px(row_h))),
+                        if dark {
+                            rgba(0x4da3ff55)
+                        } else {
+                            rgba(0x3311ff30)
+                        },
                     ));
                 }
                 lines.push(Row {
@@ -657,11 +703,32 @@ impl Element for TextElement {
 
 impl Render for TextInput {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let dark = self.dark;
+        let transparent = self.transparent;
+        let row_h = self.row_height();
+        let font_sz = self.font_px.unwrap_or(if dark { 12.5 } else { 24. });
+        let fg = self
+            .ink_color
+            .unwrap_or(if dark { 0xf2f6fc } else { 0x23272e });
+        let outer_bg: gpui::Hsla = if transparent {
+            gpui::transparent_black()
+        } else if dark {
+            rgb(0x13171f).into()
+        } else {
+            rgb(0xeeeeee).into()
+        };
+        let inner_bg: gpui::Hsla = if transparent {
+            gpui::transparent_black()
+        } else if dark {
+            rgb(0x13171f).into()
+        } else {
+            rgb(0xffffff).into()
+        };
         div()
             .flex()
             .key_context("TextInput")
             .track_focus(&self.focus_handle(cx))
-            .text_color(rgb(0x23272e))
+            .text_color(rgb(fg))
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
@@ -680,16 +747,17 @@ impl Render for TextInput {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .bg(rgb(0xeeeeee))
-            .line_height(px(30.))
-            .text_size(px(24.))
+            .bg(outer_bg)
+            .line_height(px(row_h))
+            .text_size(px(font_sz))
             .child(
                 div()
-                    .h(px(30. * self.rows() as f32 + 8.))
+                    .h(px(row_h * self.rows() as f32 + if dark { 6. } else { 8. }))
                     .overflow_hidden()
                     .w_full()
-                    .p(px(4.))
-                    .bg(white())
+                    .px(px(if dark { 6. } else { 4. }))
+                    .py(px(if dark { 3. } else { 4. }))
+                    .bg(inner_bg)
                     .child(TextElement { input: cx.entity() }),
             )
     }
@@ -760,6 +828,10 @@ impl TextInput {
             selection_reversed: false,
             marked_range: None,
             multiline: false,
+            dark: false,
+            transparent: false,
+            ink_color: None,
+            font_px: None,
             last_layout: vec![],
             last_text: "".into(),
             last_bounds: None,
@@ -773,6 +845,25 @@ impl TextInput {
         input.selected_range = 0..text.len();
         input.content = text.into();
         input
+    }
+    pub fn compact_hex(text: String, cx: &mut Context<Self>) -> Self {
+        let mut input = Self::new(cx);
+        input.dark = true;
+        input.placeholder = "#RRGGBB".into();
+        input.selected_range = text.len()..text.len();
+        input.content = text.into();
+        input
+    }
+    pub fn set_content(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.content.as_ref() == text {
+            return;
+        }
+        let len = text.len();
+        self.content = text.into();
+        self.selected_range = len..len;
+        self.selection_reversed = false;
+        self.marked_range = None;
+        cx.notify();
     }
 }
 

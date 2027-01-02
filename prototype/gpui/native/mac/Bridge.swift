@@ -88,15 +88,32 @@ private struct Command: Decodable {
         showingArrow = true
     }
 
+    private var restoreKind: UInt32 = 0
+
     private func restoreCursor() {
-        if showingArrow, NSCursor.current === arrowPointer { NSCursor.arrow.set() }
+        if showingArrow, NSCursor.current === arrowPointer {
+            switch restoreKind {
+            case 1: NSCursor.openHand.set()
+            case 2: NSCursor.pointingHand.set()
+            case 3: NSCursor.closedHand.set()
+            default: NSCursor.arrow.set()
+            }
+        }
         showingArrow = false
     }
 
     func setArrow(_ rect: NSRect, _ color: UInt32) {
+        if rect.isEmpty {
+            restoreKind = color
+            guard !arrowBounds.isEmpty || showingArrow else { return }
+            arrowBounds = rect
+            applyCursor()
+            return
+        }
         guard arrowBounds != rect || arrowInk != color else { return }
         arrowBounds = rect
-        if !rect.isEmpty && arrowInk != color {
+        restoreKind = 0
+        if arrowInk != color {
             arrowInk = color
             let rgb = Color(Double(color >> 16 & 255)/255, Double(color >> 8 & 255)/255, Double(color & 255)/255)
             arrowPointer = ToolCursor.make(tool: .arrow, color: rgb, stamp: "")

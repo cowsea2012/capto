@@ -14,6 +14,8 @@ const APP_NAME: &str = if INSTALLED {
 } else {
     tr!("main.lab")
 };
+mod color_picker;
+mod icons;
 mod input;
 mod model;
 mod native;
@@ -71,6 +73,14 @@ enum Cmd {
     Restore(usize),
     Quality(i8),
 }
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum HoverTarget {
+    #[default]
+    None,
+    Object,
+    Handle,
+}
+
 enum Drag {
     Draw(Mark),
     Change {
@@ -105,6 +115,7 @@ struct Lab {
     origin: Rc<Cell<(f32, f32)>>,
     scroll: ScrollHandle,
     space: bool,
+    hover: HoverTarget,
     drag: Option<Drag>,
     preview: Option<Doc>,
     crop: Option<R>,
@@ -112,6 +123,12 @@ struct Lab {
     size_input: Option<Entity<TextInput>>,
     lock: bool,
     texture: Option<Arc<RenderImage>>,
+    raster_cache: (u32, u32, Vec<u8>),
+    raster_version: usize,
+    preview_frame: (f32, f32, u32, u32),
+    picker: color_picker::ColorPicker,
+    slider_bounds: Rc<Cell<Bounds<Pixels>>>,
+    slider_drag: Option<Option<(usize, Brush)>>,
     dirty: bool,
     status: String,
     serial: usize,
@@ -164,6 +181,7 @@ impl Lab {
             origin: Default::default(),
             scroll: Default::default(),
             space: false,
+            hover: HoverTarget::None,
             drag: None,
             preview: None,
             crop: None,
@@ -171,6 +189,12 @@ impl Lab {
             size_input: None,
             lock: true,
             texture: None,
+            raster_cache: (0, 0, vec![]),
+            raster_version: 0,
+            preview_frame: (0., 0., 0, 0),
+            picker: Default::default(),
+            slider_bounds: Default::default(),
+            slider_drag: None,
             dirty: true,
             status: if pristine {
                 tr!("main.draw_arrow")
@@ -278,6 +302,7 @@ impl Lab {
             if i == d.objects.len() {
                 d.objects.push(Mark::new(Text, edit.at, self.brush))
             }
+            d.objects[i].style = self.brush;
             d.objects[i].text = value.replace("\r\n", "\n").replace('\r', "\n");
             d.expand(i);
         }
@@ -291,6 +316,32 @@ impl Lab {
         }
         cx.notify()
     }
+    fn live_text_font_px(&self) -> f64 {
+        let doc = &self.page.doc;
+        let scale = if doc.quarter_turns.is_multiple_of(2) {
+            doc.output_width
+        } else {
+            doc.output_height
+        } as f64
+            / doc.crop.width;
+        (self.brush.font_size * scale * self.scale as f64).clamp(14., 96.)
+    }
+    pub(crate) fn sync_live_text_style(&mut self, cx: &mut Context<Self>) {
+        let font = self.live_text_font_px();
+        let ink = self.current_ink_rgb();
+        if let Some(edit) = &self.edit {
+            #[cfg(target_os = "macos")]
+            {
+                let _ = cx;
+                edit.input.set_style(font, ink);
+            }
+            #[cfg(windows)]
+            edit.input
+                .update(cx, |inp, cx| inp.set_annotation_style(font as f32, ink, cx));
+            #[cfg(not(any(target_os = "macos", windows)))]
+            let _ = (font, ink, edit, cx);
+        }
+    }
     fn start_text(
         &mut self,
         at: P,
@@ -302,21 +353,15 @@ impl Lab {
             .map(|i| self.page.doc.objects[i].text.clone())
             .unwrap_or_default();
         w.prevent_default();
+        let font = self.live_text_font_px();
+        let ink = self.current_ink_rgb();
         #[cfg(target_os = "macos")]
         let input = {
             let Some(bridge) = self.session.bridge.as_ref() else {
                 self.note(tr!("main.text_unavailable"));
                 return;
             };
-            let doc = &self.page.doc;
-            let scale = if doc.quarter_turns.is_multiple_of(2) {
-                doc.output_width
-            } else {
-                doc.output_height
-            } as f64
-                / doc.crop.width;
-            let font = (self.brush.font_size * scale * self.scale as f64).clamp(14., 72.);
-            match native::CanvasInput::new(bridge.1, &value, font, w, cx) {
+            match native::CanvasInput::new(bridge.1, &value, font, ink, w, cx) {
                 Ok(input) => {
                     input.view.focus_handle(cx).focus(w, cx);
                     input
@@ -330,7 +375,7 @@ impl Lab {
         };
         #[cfg(not(target_os = "macos"))]
         let input = {
-            let input = cx.new(|cx| TextInput::annotation(value, cx));
+            let input = cx.new(|cx| TextInput::annotation(value, font as f32, ink, cx));
             input.read(cx).focus_handle(cx).focus(w, cx);
             cx.observe(&input, |s, _, cx| s.text_changed(cx)).detach();
             input
@@ -387,11 +432,28 @@ impl Lab {
             cx.notify();
             return false;
         }
+        if self.picker.open || self.picker.eyedropper {
+            self.close_color_picker(true, w, cx);
+        }
         let ok = !self.busy && self.finish(true, w, cx) && (!self.failed || self.checkpoint(None));
         cx.notify();
         ok
     }
-    fn switch(&mut self, page: Page, w: &mut Window, cx: &mut Context<Self>) {
+    fn show_history_feedback(&mut self, cx: &mut Context<Self>) {
+        let token = self.serial;
+        self.hint = Some(token);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(4)).await;
+            let _ = this.update(cx, |s, cx| {
+                if s.hint == Some(token) {
+                    s.hint = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+    fn switch(&mut self, page: Page, _w: &mut Window, cx: &mut Context<Self>) {
         if page.session == self.page.session {
             self.note(tr!("main.current_work"));
             return;
@@ -400,25 +462,17 @@ impl Lab {
             self.replace(page);
             return;
         }
-        self.busy = true;
-        let answer = w.prompt(
-            PromptLevel::Warning,
-            tr!("main.switch_title"),
-            Some(tr!("main.switch_body")),
-            &[tr!("main.cancel"), tr!("main.keep_switch")],
-            cx,
-        );
-        cx.spawn(async move |this, cx| {
-            let yes = answer.await.ok() == Some(1);
-            let _ = this.update(cx, |s, cx| {
-                s.busy = false;
-                if yes && s.checkpoint(None) {
-                    s.replace(page)
-                }
-                cx.notify()
-            });
-        })
-        .detach()
+        if self
+            .root
+            .as_ref()
+            .is_some_and(|root| self.replacements.paste(root, &mut self.page, page).is_ok())
+        {
+            self.reset_view();
+            self.note(tr!("main.opened"));
+            self.show_history_feedback(cx);
+        } else {
+            self.note(tr!("main.checkpoint_failed"));
+        }
     }
     fn replace(&mut self, mut next: Page) {
         if !self
@@ -436,6 +490,7 @@ impl Lab {
     }
     fn reset_view(&mut self) {
         self.hint = None;
+        self.hover = HoverTarget::None;
         self.drag = None;
         self.preview = None;
         self.size_input = None;
@@ -611,18 +666,7 @@ impl Lab {
             {
                 self.reset_view();
                 self.note(tr!("main.pasted_image"));
-                let token = self.serial;
-                self.hint = Some(token);
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(Duration::from_secs(4)).await;
-                    let _ = this.update(cx, |s, cx| {
-                        if s.hint == Some(token) {
-                            s.hint = None;
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
+                self.show_history_feedback(cx);
             } else {
                 self.note(tr!("main.paste_failed"));
             }
@@ -648,8 +692,30 @@ impl Lab {
             return;
         }
         cx.notify();
+        if self.edit.is_some() && matches!(cmd, Color(_) | Weight(_)) {
+            if self.picker.open || self.picker.eyedropper {
+                self.close_color_picker(true, w, cx);
+            }
+            match cmd {
+                Color(c) => self.brush.color = Ink::rgb(c),
+                Weight(n) => {
+                    self.brush.font_size = (self.brush.font_size + n as f64 * 4.).clamp(4., 512.)
+                }
+                _ => {}
+            }
+            self.sync_live_text_style(cx);
+            self.remember_style();
+            self.note(tr!("main.style_applied"));
+            return;
+        }
         if !self.finish(cmd != Cancel, w, cx) {
             return;
+        }
+        if self.picker.open || self.picker.eyedropper {
+            self.close_color_picker(cmd != Cancel, w, cx);
+            if cmd == Cancel {
+                return;
+            }
         }
         self.drag = None;
         if self.preview.take().is_some() {
@@ -958,6 +1024,30 @@ impl Lab {
         if self.session.running() {
             return;
         }
+        if self.picker.eyedropper {
+            if key == "escape" {
+                self.picker.eyedropper = false;
+                self.picker.hover_color = None;
+                self.note(tr!("main.cancelled"));
+                cx.stop_propagation();
+                cx.notify();
+            }
+            return;
+        }
+        if self.picker.open {
+            match key {
+                "escape" => {
+                    self.close_color_picker(false, w, cx);
+                    cx.stop_propagation();
+                }
+                "enter" => {
+                    self.close_color_picker(true, w, cx);
+                    cx.stop_propagation();
+                }
+                _ => {}
+            }
+            return;
+        }
         let cmd = if self.edit.is_some() || self.size_input.is_some() {
             #[cfg(target_os = "macos")]
             if self.edit.is_some() {
@@ -982,6 +1072,7 @@ impl Lab {
                 return;
             }
             match key {
+                "escape" if self.edit.is_some() => Commit,
                 "escape" => Cancel,
                 "enter" => Commit,
                 _ => return,
@@ -1005,6 +1096,67 @@ impl Lab {
             ((f32::from(v.y) - y) / self.scale).into(),
         ))
     }
+    pub(crate) fn hit_target(
+        &self,
+        position: Point<Pixels>,
+        alt: bool,
+    ) -> (Option<usize>, Option<usize>) {
+        if alt || self.tool == Crop || self.space || self.edit.is_some() || self.crop.is_some() {
+            return (None, None);
+        }
+        let at = self.pos(position);
+        let d = &self.page.doc;
+        let inside = d.crop.contains(at);
+        let tolerance = 6. / self.scale as f64 * d.crop.width
+            / if d.quarter_turns.is_multiple_of(2) {
+                d.output_width
+            } else {
+                d.output_height
+            } as f64;
+        let handle = self.selected.and_then(|i| {
+            d.objects
+                .get(i)?
+                .handles()
+                .iter()
+                .position(|&q| (d.output(q) - d.output(at)).length() * self.scale as f64 <= 9.)
+        });
+        if handle.is_some() {
+            return (self.selected, handle);
+        }
+        let hit = if inside {
+            d.objects.iter().rposition(|m| m.hit(at, tolerance))
+        } else {
+            None
+        };
+        (hit, None)
+    }
+    pub(crate) fn update_hover(
+        &mut self,
+        position: Point<Pixels>,
+        alt: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let next = if self.drag.is_some()
+            || self.session.running()
+            || self.busy
+            || !self.history.is_empty()
+            || self.picker.open
+            || self.picker.eyedropper
+            || self.size_input.is_some()
+        {
+            HoverTarget::None
+        } else {
+            match self.hit_target(position, alt) {
+                (Some(_), Some(_)) => HoverTarget::Handle,
+                (Some(_), None) => HoverTarget::Object,
+                _ => HoverTarget::None,
+            }
+        };
+        if self.hover != next {
+            self.hover = next;
+            cx.notify();
+        }
+    }
     fn down(&mut self, e: &MouseDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         if self.session.running()
             || self.busy
@@ -1013,7 +1165,26 @@ impl Lab {
         {
             return;
         }
+        if self.picker.eyedropper {
+            if let Some(color) = self.sample_canvas_at(e.position) {
+                self.picker.set_rgb(color);
+                self.picker.eyedropper = false;
+                self.picker.hover_color = None;
+                self.sync_picker_hex(cx);
+                self.preview_picker_color(color, cx);
+                self.note(tr_format!(
+                    "view.custom_color_applied",
+                    color_picker::format_hex(color)
+                ));
+            }
+            return;
+        }
+        if self.picker.open {
+            self.close_color_picker(true, w, cx);
+            return;
+        }
         let editing = self.edit.is_some();
+        let had_selection = self.selected.is_some();
         if !self.finish(true, w, cx) {
             return;
         }
@@ -1025,33 +1196,17 @@ impl Lab {
         let at = self.pos(e.position);
         let d = &self.page.doc;
         let inside = d.crop.contains(at);
-        let tolerance = 6. / self.scale as f64 * d.crop.width
-            / if d.quarter_turns.is_multiple_of(2) {
-                d.output_width
-            } else {
-                d.output_height
-            } as f64;
+        let clamped_in_crop = p(
+            at.x.clamp(d.crop.x, d.crop.b().x),
+            at.y.clamp(d.crop.y, d.crop.b().y),
+        );
         if self.tool == Crop {
             self.crop = None;
-            self.drag = inside.then_some(Drag::CropBox(at));
+            self.drag = Some(Drag::CropBox(clamped_in_crop));
             return;
         }
-        let handle = self.selected.and_then(|i| {
-            d.objects[i]
-                .handles()
-                .iter()
-                .position(|&q| (d.output(q) - d.output(at)).length() * self.scale as f64 <= 9.)
-        });
-        let hit = if handle.is_some() {
-            self.selected
-        } else if inside {
-            d.objects.iter().rposition(|m| m.hit(at, tolerance))
-        } else {
-            None
-        };
-        if !e.modifiers.alt
-            && let Some(i) = hit
-        {
+        let (hit, handle) = self.hit_target(e.position, e.modifiers.alt);
+        if let Some(i) = hit {
             let reedit = self.selected == Some(i) && d.objects[i].tool == Text && handle.is_none();
             self.selected = Some(i);
             self.brush = d.objects[i].style;
@@ -1066,13 +1221,18 @@ impl Lab {
         }
         self.selected = None;
         if self.tool == Text {
-            if !editing && (inside || e.modifiers.alt) {
+            if !editing && (inside || !had_selection || e.modifiers.alt) {
                 self.start_text(at, None, w, cx)
             }
             return;
         }
-        if self.tool != Select && (inside || self.tool != Pixelate) {
-            self.drag = Some(Drag::Draw(Mark::new(self.tool, at, self.brush)))
+        if self.tool != Select {
+            let start = if self.tool == Pixelate {
+                clamped_in_crop
+            } else {
+                at
+            };
+            self.drag = Some(Drag::Draw(Mark::new(self.tool, start, self.brush)))
         }
     }
     fn motion(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
@@ -1115,8 +1275,15 @@ impl Lab {
                 };
                 self.preview = valid.then(|| {
                     let mut copy = d.clone();
+                    let idx = copy.objects.len();
                     copy.objects.push(m.clone());
-                    copy
+                    let mut expanded = copy.clone();
+                    expanded.expand(idx);
+                    if expanded.validate().is_ok() {
+                        expanded
+                    } else {
+                        copy
+                    }
                 });
                 self.dirty = true
             }
@@ -1137,7 +1304,13 @@ impl Lab {
                         } else {
                             m.shift(delta)
                         }
-                        copy
+                        let mut expanded = copy.clone();
+                        expanded.expand(*index);
+                        if expanded.validate().is_ok() {
+                            expanded
+                        } else {
+                            copy
+                        }
                     });
                 self.dirty = true
             }
@@ -1147,6 +1320,30 @@ impl Lab {
         #[cfg(windows)]
         {
             self.session.drag_start = None;
+        }
+        if self.picker.drag.is_some() {
+            self.update_picker_drag(e.position, cx);
+            self.picker.drag = None;
+            return;
+        }
+        if let Some(orig) = self.slider_drag.take() {
+            self.update_slider_drag(e.position, cx);
+            self.preview = None;
+            self.dirty = true;
+            if let Some((i, orig_brush)) = orig
+                && i < self.page.doc.objects.len()
+                && self.brush != orig_brush
+            {
+                let mut m = self.page.doc.objects[i].clone();
+                m.style = self.brush;
+                self.apply(i, m);
+            }
+            if !self.failed {
+                self.remember_style();
+                self.note(tr!("main.style_applied"));
+            }
+            cx.notify();
+            return;
         }
         self.motion(e.position, cx);
         let Some(drag) = self.drag.take() else { return };
@@ -1173,6 +1370,7 @@ impl Lab {
                 cx,
             )
         }
+        self.update_hover(e.position, e.modifiers.alt, cx);
         cx.notify()
     }
 }

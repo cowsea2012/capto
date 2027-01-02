@@ -18,6 +18,48 @@ import ScreenCaptureKit
     }
 }
 struct CaptureTests {
+    @Test @MainActor func trimWindowMarginsRemovesTransparentPadding() throws {
+        let w = 120, h = 80
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        // Paint opaque window content at x: 4..<100, y: 6..<76 (leaving transparent margins like SCK padding)
+        for y in 6..<76 {
+            for x in 4..<100 {
+                let i = (y * w + x) * 4
+                bytes[i] = 30; bytes[i + 1] = 40; bytes[i + 2] = 50; bytes[i + 3] = 255
+            }
+        }
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let ctx = try #require(CGContext(
+            data: &bytes, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let raw = try #require(ctx.makeImage())
+        let trimmed = MacCapture.trimWindowMargins(raw)
+        #expect(trimmed.width == 96)
+        #expect(trimmed.height == 70)
+    }
+
+    @Test @MainActor func displayHighlightResolvesPointerAcrossMonitors() {
+        let entries: [DisplayHighlightPicker.Entry] = [
+            .init(id: 1, name: "Main", pixelWidth: 3024, pixelHeight: 1964, frame: CGRect(x: 0, y: 0, width: 1512, height: 982), screen: nil),
+            .init(id: 2, name: "Left", pixelWidth: 2560, pixelHeight: 1440, frame: CGRect(x: -1280, y: 0, width: 1280, height: 720), screen: nil),
+        ]
+        #expect(DisplayHighlightPicker.displayID(at: NSPoint(x: 500, y: 400), in: entries) == 1)
+        #expect(DisplayHighlightPicker.displayID(at: NSPoint(x: -400, y: 300), in: entries) == 2)
+        #expect(DisplayHighlightPicker.displayID(at: NSPoint(x: 9999, y: 9999), in: entries) == 1)
+    }
+
+    @Test func windowThumbnailFilterMatchesAppAndTitleCaseInsensitively() {
+        let items = [
+            WindowPickerItem(id: 1, appName: "Google Chrome", title: "Capto Roadmap", width: 1200, height: 800, appIcon: nil, window: nil),
+            WindowPickerItem(id: 2, appName: "Finder", title: "Downloads", width: 900, height: 600, appIcon: nil, window: nil),
+        ]
+        #expect(WindowPickerItem.filter(items, query: "").count == 2)
+        #expect(WindowPickerItem.filter(items, query: "chrome").map(\.id) == [1])
+        #expect(WindowPickerItem.filter(items, query: "DOWN").map(\.id) == [2])
+        #expect(WindowPickerItem.filter(items, query: "missing").isEmpty)
+    }
+
     @Test @MainActor func duplicateTitlesDoNotRedirectCapture() {
         let picker = MacCapture.sourcePicker([(31, "同名"), (15, "同名"), (90, "目標")], width: 380)
         #expect(picker.numberOfItems == 3)

@@ -104,6 +104,14 @@ public enum MacText {
     public static var untitledWindow: String { choose("Untitled window", text("untitledWindow", "未命名視窗")) }
     public static var chooseWindow: String { choose("Select Window", text("chooseWindow", "選擇要速拍的視窗")) }
     public static var windowHelp: String { choose("Capture only the selected window.", text("windowHelp", "只擷取選中的視窗。")) }
+    public static var windowSearchPlaceholder: String { choose("Search app or window title…", text("windowSearchPlaceholder", "搜尋 App 或視窗名稱…")) }
+    public static var windowCount: String { choose("%ld windows", text("windowCount", "%ld 個視窗")) }
+    public static var windowPickerHint: String { choose("Double-click a thumbnail or press Return to capture", text("windowPickerHint", "點兩下縮圖或按 Return 直接擷取")) }
+    public static var windowNoMatch: String { choose("No matching windows", text("windowNoMatch", "找不到符合的視窗")) }
+    public static var captureWindow: String { choose("Capture Window", text("captureWindow", "擷取視窗")) }
+    public static var displayHighlightHint: String { choose("Click to capture this screen · Move pointer to switch · Esc to cancel", text("displayHighlightHint", "點擊擷取此螢幕 · 移動滑鼠切換螢幕 · Esc 取消")) }
+    public static var displayHighlightHintSingle: String { choose("Click to capture this screen · Esc to cancel", text("displayHighlightHintSingle", "點擊擷取此螢幕 · Esc 取消")) }
+    public static var displayHighlightHintNoKey: String { choose("Click to capture this screen · Move pointer to switch", text("displayHighlightHintNoKey", "點擊擷取此螢幕 · 移動滑鼠切換螢幕")) }
     public static var capture: String { choose("Capture", text("capture", "擷取")) }
     public static var cancel: String { choose("Cancel", text("cancel", "取消")) }
     public static let windowGone = text("windowGone", "目標視窗已不存在，請重新選擇。")

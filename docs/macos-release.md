@@ -1,6 +1,6 @@
 # Mac 更新與發布
 
-## 0.1.21／build 21（GitHub Releases）
+## 0.1.22／build 22（GitHub Releases）
 
 發佈版採用 Rust＋GPUI（Apple Silicon、macOS 14+），更新與下載改由 **GitHub Releases** 提供（`SUFeedURL`: `https://github.com/cowsea2012/capto/releases/latest/download/appcast.xml`）。預先依 `prototype/gpui/rust-toolchain.toml` 安裝 Rust。執行 `scripts/package-macos.sh` 會在新目錄建置正式 GPUI 編輯器、`libCaptoLab.dylib`、`Sparkle.framework` 及 Ed25519 簽署的 `appcast.xml`，再用 `scripts/release-github.py` 預演並發佈至 GitHub Releases。不要將本機已安裝的 App 直接上傳。
 
